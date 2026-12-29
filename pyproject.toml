@@ -27,7 +27,6 @@ dependencies = [
 
 [project.scripts]
 rcdesign = "rcdesign.main:main"
-version = "rcdesign.set_version:set_ver"
 
 [build-system]
 requires = ["hatchling"]
