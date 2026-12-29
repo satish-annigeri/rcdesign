@@ -1,8 +1,6 @@
 from math import isclose, pi, sqrt
 import pytest
 
-# from sympy import symbols, nsimplify, integrate
-
 from rcdesign.is456.stressblock import LSMStressBlock, WSMStressBlock
 from rcdesign.is456 import ecy, ecu
 
@@ -22,6 +20,14 @@ def m_r(z1: float, z2: float) -> float:
     return (z2**2 - z1**2) / 2
 
 
+def closed_form(z: float, zcy: float) -> tuple[float, float]:
+    """Integrals of fc and fc * z from 0 to z for the IS 456 curve, derived by hand"""
+    t = z / zcy
+    if t <= 1:
+        return zcy * (t**2 - t**3 / 3), zcy**2 * (2 * t**3 / 3 - t**4 / 4)
+    return zcy * 2 / 3 + (z - zcy), zcy**2 * 5 / 12 + (z**2 - zcy**2) / 2
+
+
 @pytest.fixture
 def sb():
     return LSMStressBlock()
@@ -37,9 +43,9 @@ class TestLSMStressBlock:
         assert sb._fc_(-0.0001) == 0
         assert sb._fc_(0.0036) == 0
         with pytest.raises(ValueError):
-            assert sb._ec(-0.1)
+            assert sb.ec(0, -0.1)
         with pytest.raises(ValueError):
-            assert sb._fc(0, -0.1)
+            assert sb.fc(0, -0.1)
         with pytest.raises(ValueError):
             assert sb.isvalid_ecmax(0.0036)
         with pytest.raises(ValueError):
@@ -51,7 +57,7 @@ class TestLSMStressBlock:
         assert sb.ec(k - 3 / 7, k) == 1
         assert sb.ec(k - 1, k) == (k - 1) / (k - 3 / 7)
         assert isclose(sb.ec(k, k), k / (k - 3 / 7))
-        assert float(sb._ec(0)) == 0.0
+        assert sb.ec(0, 0) == 0.0
 
     def test_03(self, sb):
         k = 1.0
@@ -158,6 +164,50 @@ class TestLSMStressBlock:
             M += fc * z * dz
         assert isclose(sb.C(z1, z2, k, ecmax), C, rel_tol=1e-6)
         assert isclose(sb.M(z1, z2, k, ecmax), M, rel_tol=1e-6)
+
+    @pytest.mark.parametrize("ecmax", [0.0015, 0.002, 0.0025, ecu])
+    @pytest.mark.parametrize("k", [0.1, 0.5, 1.0, 1.05, 1.5, 10.0])
+    @pytest.mark.parametrize("r1, r2", [(0, 1), (0, 0.3), (0.3, 0.8), (0.9, 1)])
+    def test_08(self, sb, r1, r2, k, ecmax):
+        """C and M checked against the closed form for the IS 456 curve"""
+        z0 = max(0, k - 1)
+        z1, z2 = z0 + r1 * (k - z0), z0 + r2 * (k - z0)
+        zcy = ecy / ecmax * k if k <= 1 else k - 3 / 7
+        C1, M1 = closed_form(z1, zcy)
+        C2, M2 = closed_form(z2, zcy)
+        assert isclose(sb.C(z1, z2, k, ecmax), C2 - C1, rel_tol=1e-12, abs_tol=1e-13)
+        assert isclose(sb.M(z1, z2, k, ecmax), M2 - M1, rel_tol=1e-12, abs_tol=1e-12)
+
+    def test_09(self, sb):
+        """Concrete on the tension side of the NA carries no stress"""
+        k = 0.6
+        assert isclose(sb.C(k - 1, k, k), sb.C(0, k, k))
+        assert isclose(sb.M(k - 1, k, k), sb.M(0, k, k))
+
+    def test_10(self):
+        """A different curve needs only a function and the strains at which it changes form"""
+
+        def curve(ec):  # Straight lines through (0, 0), (0.001, 0.8), (0.002, 1) and then constant
+            if ec < 0.001:
+                return 800 * ec
+            elif ec < 0.002:
+                return 0.6 + 200 * ec
+            return 1.0
+
+        sb = LSMStressBlock("Trilinear", curve=curve, breaks=(0.001, 0.002))
+        k = 0.7  # Strain is 0.005 * z, so the curve changes form at z = 0.2 and z = 0.4
+        C = [0.5 * 0.8 * 0.2, 0.8 * 0.2, 0.5 * 0.2 * 0.2, 0.3]  # Triangle, rectangle, triangle, rectangle
+        zc = [0.4 / 3, 0.3, 0.2 + 0.4 / 3, 0.55]
+        assert isclose(sb.fc(0.3, k), 0.9)
+        assert isclose(sb._fc_(0.0015), 0.9)
+        assert isclose(sb.C(0, k, k), sum(C))
+        assert isclose(sb.M(0, k, k), sum(c * z for c, z in zip(C, zc)))
+
+    def test_11(self):
+        with pytest.raises(ValueError):
+            LSMStressBlock(curve=lambda ec: 1.0)
+        with pytest.raises(ValueError):
+            LSMStressBlock(breaks=(0.002,))
 
 
 @pytest.fixture

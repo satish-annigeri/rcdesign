@@ -25,7 +25,6 @@ classifiers = [
 license = {file = "LICENSE.md"}
 dependencies = [
     "numpy>=2.2.5",
-    "sympy>=1.14.0",
 ]
 
 [project.scripts]

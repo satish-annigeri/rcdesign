@@ -11,7 +11,6 @@ Dependencies
 The package requires the following packages:
 
 * numpy
-* sympy
 
 Optional Dependencies
 ---------------------------
@@ -42,7 +41,6 @@ Requirements
 
 * Python >= 3.12+
 * numpy
-* sympy
 
 Install from PyPI
 ~~~~~~~~~~~~~~~~~~~~~~~
