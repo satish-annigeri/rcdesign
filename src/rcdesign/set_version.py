@@ -88,3 +88,8 @@ def set_ver():
         with open(fpath, "w") as f:
             f.write(s)
     return s
+
+
+# Development tool, run from the source folder: uv run python -m rcdesign.set_version --bump patch --dry-run
+if __name__ == "__main__":
+    print(set_ver())
