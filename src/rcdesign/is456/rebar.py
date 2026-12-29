@@ -194,7 +194,7 @@ class RebarHYSD(Rebar):
         if x < self.es[0, 1]:
             return es * self.Es
         if x > self.es[-1, 1]:
-            return self.es[-1, 0]
+            return copysign(self.es[-1, 0], es)
         i1 = np.searchsorted(self.es[:, 1], x) - 1
         i2 = i1 + 1
         y1, x1 = self.es[i1]
@@ -383,7 +383,7 @@ class RebarLayer:
         if x >= 0:  # Compression
             esc = ecmax / xu * x
             fsc = rebar.fs(esc)
-            fcc = csb.fc(x / xu, ecmax) * conc.fd
+            fcc = csb._fc_(esc) * conc.fd
             _f = self.area * (fsc - fcc)
             _m = _f * x
             d = {

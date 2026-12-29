@@ -44,6 +44,16 @@ class TestRebarHYSD:
         es = (es1 + es2) / 2
         assert fe415.fs(es) == (fs1 + fs2) / 2
 
+    @pytest.mark.parametrize("fy", [415, 500])
+    def test_02(self, fy):
+        """Stress has the sign of the strain on all parts of the curve"""
+        bar = RebarHYSD(f"Fe {fy}", fy)
+        for es in [0.001, 0.003, bar.es[-1, 1], 0.005, 0.01]:
+            assert bar.fs(es) > 0
+            assert bar.fs(-es) == -bar.fs(es)
+        assert bar.fs(0.005) == bar.fd
+        assert bar.fs(-0.005) == -bar.fd
+
 
 class TestRebarLayer:
     def test_01(self):
@@ -151,6 +161,23 @@ class TestRebarLayer:
         assert L1 <= L2 <= L3
         assert L3 >= L2 >= L1
         assert L1 == L1
+
+    @pytest.mark.parametrize("ecmax", [0.0015, 0.0025, ecu])
+    @pytest.mark.parametrize("dc", [35, 65, 200])
+    def test_09(self, dc, ecmax):
+        """Report agrees with the calculated force and moment"""
+        xu = 75
+        csb = LSMStressBlock("LSM Flexure")
+        m20 = Concrete("M20", 20)
+        fe415 = RebarHYSD("Fe 415", 415)
+        L1 = RebarLayer(fe415, [16, 16], dc)
+        if dc < xu:
+            f, m, _ = L1.force_compression(xu, csb, m20, ecmax)
+        else:
+            f, m, _ = L1.force_tension(xu, ecmax)
+        res = L1.report(xu, csb, m20, fe415, ecmax)
+        assert isclose(res["F"], f)
+        assert isclose(res["M"], m)
 
 
 class TestRebarGroup:
