@@ -383,7 +383,7 @@ class RebarLayer:
         if x >= 0:  # Compression
             esc = ecmax / xu * x
             fsc = rebar.fs(esc)
-            fcc = csb.fc(x / xu, ecmax) * conc.fd
+            fcc = csb._fc_(esc) * conc.fd
             _f = self.area * (fsc - fcc)
             _m = _f * x
             d = {

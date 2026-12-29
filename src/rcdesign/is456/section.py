@@ -147,7 +147,7 @@ class RectBeamSection:
         s += f"{hdr2}\n{underline(hdr2)}\n"
         for L in sorted(self.long_steel.layers):
             z = k - (L._xc / self.D)
-            esc = self.csb.ec(z, k) * ecy
+            esc = self.csb.ec(z, k, ecmax) * ecy
             stress_type = L.stress_type(xu)
             fsc = L.rebar.fs(esc)
             s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L._xc:8.2f} {esc:12.8f} "
@@ -353,7 +353,7 @@ class FlangedBeamSection(RectBeamSection):
         s = f"{header(hdr0, '~')}\n"
         s += f"{header('FLEXURE', '=')}\nEquilibrium NA = {xu:.2f} (ec_max = {ecmax:.6f})\n\n"
         Fcw, Mcw = self.Cw(xu, ecmax)
-        Fcf, Mcf = self.Cf(xu)
+        Fcf, Mcf = self.Cf(xu, ecmax)
         Mc = Mcw + Mcf
         hdr1 = f"{'fck':>6} {'Breadth':>10} {'Depth':>10} {'ec_min':>12}  {'ec_max':>12} {'Type':>6} "
         hdr1 += f"{'C (kN)':>8} {'M (kNm)':>8}"
@@ -373,7 +373,7 @@ class FlangedBeamSection(RectBeamSection):
         Mt = 0.0
         for L in sorted(self.long_steel.layers):
             z = k - (L._xc / self.D)
-            esc = self.csb.ec(z, k) * ecy
+            esc = self.csb.ec(z, k, ecmax) * ecy
             stress_type = L.stress_type(xu)
             fsc = L.rebar.fs(esc)
             s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L._xc:8.2f} {esc:12.8f} "

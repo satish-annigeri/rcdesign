@@ -1,6 +1,8 @@
 from math import isclose, pi, sqrt  # , sin, cos
 # from scipy.optimize import brentq
 
+import pytest
+
 from rcdesign.is456 import ecy, ecu
 from rcdesign.is456.rebar import (
     Rebar,
@@ -360,6 +362,44 @@ class TestFlangedBeamSection:
         assert isclose(T, 523771.7908) and isclose(M, 140227993.1)
         C, M = tsec.C_M(xu, ecmax)
         assert isclose(C, 1324250.023) and isclose(M, 129716525.08)
+
+
+def report_rows(report):
+    """Strains of the bar layers and the total force and moment (kN, kNm) printed in a beam report"""
+    lines = report.split("SHEAR")[0].rstrip().splitlines()
+    start = next(i for i, line in enumerate(lines) if "Strain" in line) + 2
+    strains = []
+    for line in lines[start:]:
+        if line.startswith("-"):
+            break
+        strains.append(float(line.split()[3]))
+    F, M = lines[-1].split()
+    return strains, float(F), float(M)
+
+
+class TestBeamReport:
+    """The printed strains, force balance and moment must follow the given ecmax"""
+
+    @pytest.mark.parametrize("ecmax", [0.002, 0.0025, 0.003, ecu])
+    @pytest.mark.parametrize("flanged", [False, True])
+    def test_01(self, flanged, ecmax):
+        csb = LSMStressBlock("LSM Flexure")
+        m20 = Concrete("M20", 20)
+        fe415 = RebarHYSD("Fe 415", 415)
+        L1 = RebarLayer(fe415, [16, 16], 35)
+        L2 = RebarLayer(fe415, [20, 20, 20, 20], -35)
+        steel = RebarGroup([L1, L2])
+        shear = ShearRebarGroup([Stirrups(fe415, 2, 8, 150)])
+        if flanged:
+            sec = FlangedBeamSection(230, 450, 1000, 150, csb, m20, steel, shear, 25)
+        else:
+            sec = RectBeamSection(230, 450, csb, m20, steel, shear, 25)
+        xu = sec.xu(ecmax)
+        strains, F, M = report_rows(sec.report(xu, ecmax))
+        assert isclose(strains[0], ecmax * (xu - 35) / xu, abs_tol=1e-8)
+        assert isclose(strains[1], ecmax * (xu - 415) / xu, abs_tol=1e-8)
+        assert isclose(F, 0, abs_tol=0.01)
+        assert isclose(M, sec.Mu(xu, ecmax) / 1e6, abs_tol=0.01)
 
 
 class TestRectColumnSection:

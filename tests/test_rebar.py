@@ -162,6 +162,23 @@ class TestRebarLayer:
         assert L3 >= L2 >= L1
         assert L1 == L1
 
+    @pytest.mark.parametrize("ecmax", [0.0015, 0.0025, ecu])
+    @pytest.mark.parametrize("dc", [35, 65, 200])
+    def test_09(self, dc, ecmax):
+        """Report agrees with the calculated force and moment"""
+        xu = 75
+        csb = LSMStressBlock("LSM Flexure")
+        m20 = Concrete("M20", 20)
+        fe415 = RebarHYSD("Fe 415", 415)
+        L1 = RebarLayer(fe415, [16, 16], dc)
+        if dc < xu:
+            f, m, _ = L1.force_compression(xu, csb, m20, ecmax)
+        else:
+            f, m, _ = L1.force_tension(xu, ecmax)
+        res = L1.report(xu, csb, m20, fe415, ecmax)
+        assert isclose(res["F"], f)
+        assert isclose(res["M"], m)
+
 
 class TestRebarGroup:
     def test_01(self):
