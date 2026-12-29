@@ -194,7 +194,7 @@ class RebarHYSD(Rebar):
         if x < self.es[0, 1]:
             return es * self.Es
         if x > self.es[-1, 1]:
-            return self.es[-1, 0]
+            return copysign(self.es[-1, 0], es)
         i1 = np.searchsorted(self.es[:, 1], x) - 1
         i2 = i1 + 1
         y1, x1 = self.es[i1]

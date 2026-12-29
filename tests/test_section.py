@@ -553,8 +553,32 @@ class TestRectColumnSection:
         assert isclose(C, c)
         assert isclose(M, m)
 
+    def test_yielded_tension_steel(self):
+        """Tension bars strained beyond the end of the stress-strain curve stay in tension"""
+        b, D, xu = 230, 450, 150
+        m20 = Concrete("M20", 20)
+        fe415 = RebarHYSD("Fe 415", 415)
+        L1 = RebarLayer(fe415, [16, 16, 16], 50)
+        L2 = RebarLayer(fe415, [16, 16, 16], -50)
+        colsec = RectColumnSection(
+            b, D, LSMStressBlock(), m20, RebarGroup([L1, L2]), LateralTie(fe415, 8, 150), 35
+        )
+        asc = 3 * pi / 4 * 16**2
+        # Concrete: area 17/21 xu, centroid at 99/238 xu from the compression edge
+        Cc = 17 / 21 * m20.fd * b * xu
+        # Compression steel, xc = 50
+        esc = 0.0035 / xu * (xu - 50)
+        ec_ecy = min(esc / 0.002, 1)
+        Cs = asc * (fe415.fs(esc) - (2 * ec_ecy - ec_ecy**2) * m20.fd)
+        # Tension steel, xc = 400, strain = 0.00583 > 0.0038
+        T = asc * 415 / 1.15
+        P, M = colsec.C_M(xu)
+        assert isclose(P, Cc + Cs - T)
+        assert isclose(M, Cc * (D / 2 - 99 / 238 * xu) + Cs * (D / 2 - 50) + T * (400 - D / 2))
+
 
 # from rcdesign.is456.design import LSMBeam
+
 
 def xumax_d(fy: float) -> float:
     return 0.0035 / (fy / (1.15 * 2e5) + 0.0055)

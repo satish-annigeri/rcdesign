@@ -134,7 +134,7 @@ class RectBeamSection:
         s += f"{header('FLEXURE', '=')}\nEquilibrium NA = {xu:.2f} (k = {k:.2f}) (ec_max = {ecmax:.6f})\n\n"
         fcc = self.csb._fc_(ecmax) * self.conc.fd
         Fc = self.b * self.csb.C(0, k, k, ecmax) * self.conc.fd * self.D
-        Mc = self.csb.M(0, k, k) * self.conc.fd * self.b * self.D**2
+        Mc = self.csb.M(0, k, k, ecmax) * self.conc.fd * self.b * self.D**2
         hdr1 = f"{'fck':>6} {' ':>8} {' ':>12} {'ec_max':>12} {'Type':>4} "
         hdr1 += f"{' ':>8} {'f_c':>6} {'F (kN)':>8} {'M (kNm)':>8}"
         s += hdr1 + "\n" + underline(hdr1) + "\n"

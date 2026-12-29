@@ -142,6 +142,23 @@ class TestLSMStressBlock:
         k = 0
         assert sb.M(0, 1, k) == 0
 
+    @pytest.mark.parametrize("ecmax", [0.0015, 0.002, 0.0025, 0.003, ecu])
+    @pytest.mark.parametrize("r1, r2", [(0, 1), (0, 0.6), (0.6, 1), (0.6, 0.65), (0.9, 1)])
+    def test_07(self, sb, r1, r2, ecmax):
+        """C and M over part of the NA depth, checked against numerical integration"""
+        k = 0.8
+        z1, z2 = r1 * k, r2 * k
+        n = 2000
+        dz = (z2 - z1) / n
+        C = M = 0.0
+        for i in range(n):  # Midpoint rule
+            z = z1 + (i + 0.5) * dz
+            fc = sb._fc_(ecmax * z / k)
+            C += fc * dz
+            M += fc * z * dz
+        assert isclose(sb.C(z1, z2, k, ecmax), C, rel_tol=1e-6)
+        assert isclose(sb.M(z1, z2, k, ecmax), M, rel_tol=1e-6)
+
 
 @pytest.fixture
 def wsm_5_190():

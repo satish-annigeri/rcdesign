@@ -98,8 +98,8 @@ class LSMStressBlock:
         z2 = self.isvalid_z(z2, k)
         if z1 > z2:
             z1, z2 = z2, z1
-        ec1 = self.ec(z1, k)
-        ec2 = self.ec(z2, k)
+        ec1 = self.ec(z1, k, ecmax)
+        ec2 = self.ec(z2, k, ecmax)
         if ec2 <= 1:  # Parabolic only
             fcp = self._fc(z1, k, ecmax)
             Cp = integrate(fcp, (z, z1, z2))
@@ -132,8 +132,8 @@ class LSMStressBlock:
         z2 = self.isvalid_z(z2, k)
         if z1 > z2:
             z1, z2 = z2, z1
-        ec1 = self.ec(z1, k)
-        ec2 = self.ec(z2, k)
+        ec1 = self.ec(z1, k, ecmax)
+        ec2 = self.ec(z2, k, ecmax)
         if ec2 <= 1:  # Parabolic only
             fcp = self._fc(z1, k, ecmax)
             Mp = integrate(fcp * z, (z, z1, z2))
