@@ -9,7 +9,7 @@ from dataclasses import dataclass
 # from scipy.optimize import brentq  # type: ignore
 from rcdesign.brent import brent
 
-from rcdesign.is456 import ecu
+from rcdesign.is456.constants import ecu
 from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.rebar import (
