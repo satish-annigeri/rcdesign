@@ -1,12 +1,20 @@
-import sys
-from pathlib import Path
+import argparse
 import re
-from datetime import datetime
-from zoneinfo import ZoneInfo
+import sys
 import tomllib
+from pathlib import Path
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+
+# Every file that holds the version, with a pattern that matches its version exactly once.
+# Group 1 is the text before the version.
+VERSION_FILES = {
+    "pyproject.toml": r'^(version = ")[^"]+',
+    "uv.lock": r'^(name = "rcdesign"\r?\nversion = ")[^"]+',
+    "src/rcdesign/__about__.py": r'^(__version__ = ")[^"]+',
+    "docs/conf.py": r'^(release = ")[^"]+',
+}
 
 
 def get_ver(src_ver: str = "pyproject.toml"):
@@ -56,40 +64,88 @@ def bump(next_ver: str) -> str:
             return "0.0.0"
 
 
-def set_ver():
+def plan_changes(current_ver: str, new_ver: str) -> dict[Path, tuple[bytes, bytes]]:
+    """Work out the change to each file that holds the version, without writing anything.
+    Args:
+        current_ver (str): The version every file is expected to hold now.
+        new_ver (str): The version to change to.
+    Returns:
+        dict[Path, tuple[bytes, bytes]]: The old and new contents of each file.
+    Raises:
+        ValueError: If a file does not hold the current version exactly once.
+    """
+    changes = {}
+    for name, pattern in VERSION_FILES.items():
+        path = ROOT_DIR / name
+        old = path.read_bytes()  # Bytes, so that line endings are kept as they are
+        text = old.decode("utf-8")
+        matches = list(re.finditer(pattern, text, flags=re.MULTILINE))
+        if len(matches) != 1:
+            raise ValueError(f"{name}: expected one version, found {len(matches)}")
+        m = matches[0]
+        found = text[m.end(1) : m.end()]
+        if found != current_ver:
+            raise ValueError(f"{name}: holds version {found}, but pyproject.toml holds {current_ver}")
+        changes[path] = (old, (text[: m.end(1)] + new_ver + text[m.end() :]).encode("utf-8"))
+    return changes
+
+
+def write_changes(changes: dict[Path, tuple[bytes, bytes]]) -> None:
+    """Write the new contents of every file. If a write fails, put back the old contents of all of them.
+    Args:
+        changes (dict[Path, tuple[bytes, bytes]]): The old and new contents of each file.
+    """
+    started = []
+    try:
+        for path, (_, new) in changes.items():
+            started.append(path)
+            path.write_bytes(new)
+    except BaseException:
+        for path in started:
+            old = changes[path][0]
+            if path.read_bytes() != old:
+                path.write_bytes(old)
+        raise
+
+
+def set_ver(args: list[str] | None = None) -> str:
     """Get or set the version of the project based on command line arguments.
 
     If no arguments are provided, it returns the current version.
-    If the first argument is "--bump" followed by "patch", "minor", or "major",
-    it bumps the version accordingly and writes it to the `__about__.py` file.
-    If the third argument is "--dry-run", it simulates the version change without writing to the file.
+    "--bump" followed by "patch", "minor", or "major" changes the version in every file in VERSION_FILES.
+    Adding "--dry-run" lists the files that would change, without writing to them.
+    Args:
+        args (list[str] | None): The arguments. Default is the command line arguments.
     Returns:
-        str: A message indicating the current or new version, or the change made.
+        str: A message indicating the current version, or the change made.
     """
-    if len(sys.argv) == 1:
-        return f"rcdesign v{get_ver()}"
+    parser = argparse.ArgumentParser(
+        prog="python -m rcdesign.set_version", description="Show or change the version of rcdesign.", allow_abbrev=False
+    )
+    parser.add_argument("--bump", choices=["patch", "minor", "major"], help="part of the version to increase")
+    parser.add_argument("--dry-run", action="store_true", help="show the changes without making them")
+    opts = parser.parse_args(args)
+    if opts.dry_run and not opts.bump:
+        parser.error("--dry-run needs --bump")
 
-    fpath = ROOT_DIR / "src" / "rcdesign" / "__about__.py"
     current_ver = get_ver()
-    if len(sys.argv) > 2:
-        if (sys.argv[1] == "--bump") and (sys.argv[2] in ["patch", "minor", "major"]):
-            new_ver = bump(sys.argv[2])
-        else:
-            print("Invalid command options")
-            sys.exit(1)
-    dry_run = (len(sys.argv) > 3) and (sys.argv[3] == "--dry-run")
+    if not opts.bump:
+        return f"rcdesign v{current_ver}"
 
-    time_now = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()
-    s = f'\nChanging release version from "{current_ver}" to "{new_ver}"\n'
-    if not dry_run:
-        s = f"# Version set by src/rcdesign/set_version.py {time_now}\n"
-        s += f'# Changing release version from "{current_ver}" to "{new_ver}"\n'
-        s += f'\n__version__ = "{new_ver}"\n'
-        with open(fpath, "w") as f:
-            f.write(s)
-    return s
+    if not re.fullmatch(r"\d+\.\d+\.\d+", current_ver):
+        raise ValueError(f"pyproject.toml: cannot bump version {current_ver}, it is not major.minor.patch")
+    new_ver = bump(opts.bump)
+    changes = plan_changes(current_ver, new_ver)
+    if not opts.dry_run:
+        write_changes(changes)
+    action = "Would change" if opts.dry_run else "Changed"
+    files = "\n".join(f"  {name}" for name in VERSION_FILES)
+    return f'{action} version from "{current_ver}" to "{new_ver}" in:\n{files}'
 
 
 # Development tool, run from the source folder: uv run python -m rcdesign.set_version --bump patch --dry-run
 if __name__ == "__main__":
-    print(set_ver())
+    try:
+        print(set_ver())
+    except (OSError, ValueError) as e:
+        sys.exit(f"Version not changed. {e}")
