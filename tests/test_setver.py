@@ -17,8 +17,8 @@ class TestSetVer:
         assert ver == release
 
     def test_bump(self):
-        assert bump("patch") == "0.4.19"
-        assert bump("minor") == "0.5.0"
+        assert bump("patch") == "0.5.1"
+        assert bump("minor") == "0.6.0"
         assert bump("major") == "1.0.0"
         assert bump("0.1.2") == "0.1.2"  # Should return the same version
         assert bump("invalid") == "0.0.0"  # Invalid input should return default
