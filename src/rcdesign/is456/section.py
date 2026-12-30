@@ -236,6 +236,8 @@ class RectBeamSection:
         beam = LSMBeam()
         fck = self.conc.fck
         bottom_layer = self.long_steel.layers[-1]
+        beam.gamma_mc = self.conc.gamma_m
+        beam.gamma_ms = bottom_layer.rebar.gamma_m
         fy = bottom_layer.rebar.fy
         fd = bottom_layer.rebar.fd
         d = self.D - self.clear_cover - bar_dia / 2

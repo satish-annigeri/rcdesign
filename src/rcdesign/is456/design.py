@@ -33,7 +33,7 @@ class LSMBeam:
     def reqd_xu_d(self, fck: float, b: float, d: float, Mu: float) -> float:
         aa = 1.0
         bb = -_CENTROID_INV
-        cc = float(1 / const._A) * (float(const.gamma_c) / const.fck_factor) * _CENTROID_INV * (Mu / (fck * b * d ** 2))
+        cc = float(1 / const._A) * (self.gamma_mc / const.fck_factor) * _CENTROID_INV * (Mu / (fck * b * d ** 2))
         xu_d = (-bb - sqrt(bb ** 2 - 4 * aa * cc)) / (2 * aa)
         return xu_d
 

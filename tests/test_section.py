@@ -7,6 +7,7 @@ from rcdesign.is456 import ecy, ecu
 from rcdesign.is456.rebar import (
     Rebar,
     RebarHYSD,
+    RebarMS,
     RebarLayer,
     RebarGroup,
     Stirrups,
@@ -683,3 +684,40 @@ class TestDesign:
         ast2, asc = reqd_ast2(m20, fe415, d, 25 + 16 / 2, xumax, Mu2)
         Ast, Asc = rsec.design_singly(16, Mu)
         assert (Ast, Asc) == (ast1 + ast2, asc)
+
+
+class TestDesignSafetyFactors:
+    """design_singly() must use the partial safety factors of the section's own materials"""
+
+    @pytest.mark.parametrize("gamma_c", [1.0, 1.3, 1.5, 1.8])
+    @pytest.mark.parametrize("gamma_s", [1.0, 1.15])
+    @pytest.mark.parametrize("ratio", [0.6, 1.4])  # Mu as a fraction of the limiting moment
+    def test_forces_balance_and_resist_Mu(self, gamma_c, gamma_s, ratio):
+        b, D, cover, dia, fy = 230, 450, 25, 16, 250
+        m20 = Concrete("M20", 20, gamma_c)
+        ms = RebarMS("Fe 250", fy)
+        ms.gamma_m = gamma_s
+        steel = RebarGroup([RebarLayer(ms, [dia, dia], -33)])
+        stirrups = ShearRebarGroup([Stirrups(ms, 2, 8, 150)])
+        sec = RectBeamSection(b, D, LSMStressBlock(), m20, steel, stirrups, cover)
+
+        dc = cover + dia / 2
+        d = D - dc
+        xumax = 0.0035 / (fy / gamma_s / 2e5 + 0.0055) * d
+        fcd = 0.67 * 20 / gamma_c
+        fsd = fy / gamma_s
+        Mulim = 17 / 21 * fcd * b * xumax * (d - 99 / 238 * xumax)
+        Mu = ratio * Mulim
+        ast, asc = sec.design_singly(dia, Mu)
+
+        if ratio < 1:
+            assert asc == 0
+            # The depth of concrete that balances the steel gives the required moment
+            xu = ast * fsd / (17 / 21 * fcd * b)
+            assert isclose(ast * fsd * (d - 99 / 238 * xu), Mu)
+        else:
+            # Compression steel yields, and the concrete beside it is at its design stress
+            Cc = 17 / 21 * fcd * b * xumax
+            Cs = asc * (fsd - fcd)
+            assert isclose(Cc + Cs, ast * fsd)
+            assert isclose(Mulim + Cs * (d - dc), Mu)

@@ -72,3 +72,24 @@ class TestIS456Design:
         n = num_bars(Ast, 16)
         assert n == int(ceil(Ast / (pi / 4 * 16 ** 2)))
         assert beam.hor_spacing(b, 25, [16] * n) == (b - 2 * 25 - n * 16) / (n - 1)
+
+
+class TestLSMBeamSafetyFactors:
+    """Every method must use the partial safety factors set on the object, not the defaults"""
+
+    @pytest.mark.parametrize("gamma_mc", [1.0, 1.3, 1.5, 1.8])
+    @pytest.mark.parametrize("gamma_ms", [1.0, 1.15])
+    @pytest.mark.parametrize("fy", [250, 415, 500])
+    def test_limiting_moment_gives_limiting_section(self, gamma_mc, gamma_ms, fy):
+        fck, b, d = 20, 230, 400
+        beam = LSMBeam()
+        beam.gamma_mc = gamma_mc
+        beam.gamma_ms = gamma_ms
+        xu_d = beam.xumax_d(fy)
+        Mulim = beam.Mulim_const(fy) * fck * b * d**2
+
+        # At the limiting moment, the neutral axis is at its limiting depth
+        assert isclose(beam.reqd_xu_d(fck, b, d, Mulim), xu_d)
+        # and the steel balances the compression in the concrete
+        C = 17 / 21 * 0.67 * fck / gamma_mc * b * xu_d * d
+        assert isclose(beam.reqd_Ast(fck, fy, b, d, Mulim), C / (fy / gamma_ms))
