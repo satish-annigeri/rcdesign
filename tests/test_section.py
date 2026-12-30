@@ -238,9 +238,6 @@ class TestFlangedBeamSection:
         shear_st = ShearRebarGroup([stirrup])
         tsec = FlangedBeamSection(b, D, bf, df, csb, m20, main_st, shear_st, 25)
         assert tsec.bw == 230
-        tsec.bw = 250
-        assert tsec.bw == 250
-        tsec.bw = 230
         ecmax = ecu
         xu = 75  # xu < df
         ccw = 17 / 21 * m20.fd * b * xu
@@ -695,8 +692,7 @@ class TestDesignSafetyFactors:
     def test_forces_balance_and_resist_Mu(self, gamma_c, gamma_s, ratio):
         b, D, cover, dia, fy = 230, 450, 25, 16, 250
         m20 = Concrete("M20", 20, gamma_c)
-        ms = RebarMS("Fe 250", fy)
-        ms.gamma_m = gamma_s
+        ms = RebarMS("Fe 250", fy, gamma_m=gamma_s)
         steel = RebarGroup([RebarLayer(ms, [dia, dia], -33)])
         stirrups = ShearRebarGroup([Stirrups(ms, 2, 8, 150)])
         sec = RectBeamSection(b, D, LSMStressBlock(), m20, steel, stirrups, cover)

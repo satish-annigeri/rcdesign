@@ -8,9 +8,9 @@ from rcdesign.is456.constants import fck_factor, gamma_c
 """Concrete class with stress-strain properties as defined in IS456:2000"""
 
 
-@dataclass
+@dataclass(frozen=True)
 class Concrete:
-    """Represents Concrete material as per IS 456:2000
+    """Represents Concrete material as per IS 456:2000. It cannot be changed after it is created
 
     Attributes:
         label (str): A label for the object

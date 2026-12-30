@@ -63,13 +63,10 @@ class TestRebarLayer:
         assert L1.area == pi * (2 * 20 ** 2 + 16 ** 2) / 4
         assert L1.dc == 35
         assert L1.xc == 35
-        L1.xc = 450
-        assert L1.xc == 35
-        L1.dc = -35
-        assert L1.dc == -35
-        L1.xc = 450
-        assert L1.xc == 450 - 35
-        assert L1.dc == -35
+        assert L1.calc_xc(450).xc == 35
+        L2 = RebarLayer(fe415, [20, 16, 20], -35).calc_xc(450)
+        assert L2.xc == 450 - 35
+        assert L2.dc == -35
         b = 230
         cl_cov = 25
         assert L1.spacing(230, 25) == (b - 2 * (cl_cov) - (2 * 20 + 16)) / 2
@@ -81,10 +78,9 @@ class TestRebarLayer:
         L1 = RebarLayer(fe415, [16, 16], 35)
         assert L1.stress_type(xu) == StressType.STRESS_COMPRESSION
         assert L1.x(xu) == 40
-        L1.dc = xu
+        L1 = RebarLayer(fe415, [16, 16], xu)
         assert L1.stress_type(75) == StressType.STRESS_NEUTRAL
-        L1.dc = -35
-        L1.xc = D
+        L1 = RebarLayer(fe415, [16, 16], -35).calc_xc(D)
         assert L1.stress_type(xu) == StressType.STRESS_TENSION
         assert L1.x(75) == xu - (D - 35)
 
@@ -131,8 +127,7 @@ class TestRebarLayer:
         dc = -35
         x = D + dc - xu
         fe415 = RebarHYSD("Fe 415", 415)
-        L1 = RebarLayer(fe415, [16, 16, 16], dc)
-        L1.xc = D
+        L1 = RebarLayer(fe415, [16, 16, 16], dc).calc_xc(D)
         ast = pi * (3 * 16 ** 2) / 4
         est = ecmax / xu * x
         fst = fe415.fs(est)
@@ -151,10 +146,8 @@ class TestRebarLayer:
         D = 450
         fe415 = RebarHYSD("Fe 415", 415)
         L1 = RebarLayer(fe415, [16, 16], 35)
-        L2 = RebarLayer(fe415, [20, 20], -70)
-        L2.xc = D
-        L3 = RebarLayer(fe415, [20, 16, 20], -35)
-        L3.xc = D
+        L2 = RebarLayer(fe415, [20, 20], -70).calc_xc(D)
+        L3 = RebarLayer(fe415, [20, 16, 20], -35).calc_xc(D)
         assert L1 < L2 < L3
         assert L3 > L2 > L1
         assert L1 != L2
@@ -191,8 +184,7 @@ class TestRebarGroup:
 
         assert main_st.area == pi / 4 * (5 * 16 ** 2)
         assert main_st.layers[0].xc == 35
-        assert main_st.layers[1].xc == -35
-        main_st.calc_xc(D)
+        main_st = main_st.calc_xc(D)
         assert main_st.layers[0].xc == 35
         assert main_st.layers[1].xc == D - 35
         assert main_st.has_comp_steel(xu)
@@ -207,10 +199,8 @@ class TestRebarGroup:
         main_st = RebarGroup([L1, L2])
         D = 450
         xu = 75
-        main_st.calc_xc(D)
-        main_st.get_stress_type(xu)
-        assert main_st.layers[0]._stress_type == StressType.STRESS_COMPRESSION
-        assert main_st.layers[1]._stress_type == StressType.STRESS_TENSION
+        main_st = main_st.calc_xc(D)
+        assert main_st.get_stress_type(xu) == [StressType.STRESS_COMPRESSION, StressType.STRESS_TENSION]
 
     def test_03(self):
         ecmax = ecu
@@ -223,8 +213,7 @@ class TestRebarGroup:
         main_st = RebarGroup([L1, L2, L3])
         D = 450
         xu = 75
-        main_st.calc_xc(D)
-        main_st.get_stress_type(xu)
+        main_st = main_st.calc_xc(D)
         # Manual calculation -- tension force
         x2 = D - 70 - xu
         x3 = D - 35 - xu
@@ -263,8 +252,7 @@ class TestRebarGroup:
         main_st = RebarGroup([L1, L2, L3, L4])
         D = 450
         xu = 75
-        main_st.calc_xc(D)
-        main_st.get_stress_type(xu)
+        main_st = main_st.calc_xc(D)
         # Manual calculation
         a1 = (2 * pi / 4 * 16 ** 2) + (2 * pi / 4 * 16 ** 2)
         m1 = (2 * pi / 4 * 16 ** 2) * 35 + (2 * pi / 4 * 16 ** 2) * 70
@@ -287,9 +275,7 @@ class TestStirrup:
 
     def test_shearrebar03(self):
         fe415 = RebarHYSD("Fe 415", 415)
-        st = Stirrups(fe415, 2, 8)
-        st.nlegs = 4
-        st.bar_dia = 10
+        st = Stirrups(fe415, 4, 10)
         assert (
             (st.nlegs == 4) and (st.bar_dia == 10) and (st.Asv == 4 * pi * 10 ** 2 / 4)
         )
@@ -309,7 +295,7 @@ class TestStirrup:
 
     def test_shearrebar06(self):
         fe415 = RebarHYSD("Fe 415", 415)
-        st = Stirrups(fe415, 2, 8, 150, 45)
+        st = Stirrups(fe415, 2, 8, _alpha_deg=45)
         Vus = 80e3
         d = 400
         sv = st.rebar.fd * (2 * pi * 8 ** 2 / 4) * d / Vus * (sin(45 * pi / 180) + cos(45 * pi / 180))
@@ -340,9 +326,21 @@ class TestStirrup:
     def test_shearrebar10(self):
         fe415 = RebarHYSD("Fe 415", 415)
         st = Stirrups(fe415, 2, 8, 150)
-        assert st._sv == 150
-        st.sv = 125
-        assert st._sv == 125
+        assert st.sv == 150
+
+    def test_calc_sv_does_not_change_the_stirrup(self):
+        """The case where old code would go on with the wrong spacing must give a warning"""
+        fe415 = RebarHYSD("Fe 415", 415)
+        st = Stirrups(fe415, 2, 8, 150)
+        with pytest.warns(FutureWarning, match="no longer changes the spacing"):
+            sv = st.calc_sv(120e3, 400)
+        assert st.sv == 150
+        assert isclose(Stirrups(fe415, 2, 8, sv).Vus(400), 120e3)
+
+    def test_spacing_not_set(self):
+        st = Stirrups(RebarHYSD("Fe 415", 415), 2, 8)
+        with pytest.raises(ValueError, match="spacing"):
+            st.Vus(400)
 
 
 class TestBentupBars:
