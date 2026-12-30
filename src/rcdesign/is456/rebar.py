@@ -351,14 +351,9 @@ class RebarLayer:
             Tuple[float, float, Dict]: A tuple containing the force in the compression reinforcement,
             the moment about the neutral axis, and a dictionary with detailed results.
         """
-        x = self.x(xu)
-        esc = self.es(xu, ecmax)
-        fsc = self.rebar.fs(esc)  # Stress in compression steel
-        fcc = conc.fd * csb._fc_(esc)  # Stress in concrete
-        _f = self.area * (fsc - fcc)
-        _m = _f * x
-        result = {"x": x, "esc": esc, "f_s": fsc, "f_c": fcc, "C": _f, "M": _m}
-        return _f, _m, result
+        r = layer_force(self, xu, self.es(xu, ecmax), csb, conc)
+        result = {"x": r.x, "esc": r.strain, "f_s": r.fs, "f_c": r.fc, "C": r.F, "M": r.M}
+        return r.F, r.M, result
 
     def force_tension(self, xu: float, ecmax: float = ecu) -> Tuple[float, float, Dict]:
         """Calculate the force and moment in the tension reinforcement.
@@ -386,7 +381,7 @@ class RebarLayer:
         conc: Concrete,
         rebar: Rebar,
         ecmax: float = ecu,
-    ) -> Dict[str, Any]:  # pragma: no cover
+    ) -> Dict[str, Any]:
         """Generate a report for the reinforcement layer.
 
         Args:
@@ -398,47 +393,23 @@ class RebarLayer:
         Returns:
             Dict[str, Any]: A dictionary containing detailed results of the reinforcement layer
         """
-        x = self.x(xu)
-
-        if x >= 0:  # Compression
-            esc = ecmax / xu * x
-            fsc = rebar.fs(esc)
-            fcc = csb._fc_(esc) * conc.fd
-            _f = self.area * (fsc - fcc)
-            _m = _f * x
-            d = {
-                "type": "C",
-                "dc": self._dc,
-                "xc": self.xc,
-                "bars": self.bar_list(),
-                "area": self.area,
-                "x": x,
-                "es": esc,
-                "fs": fsc,
-                "fc": fcc,
-                "F": _f,
-                "M": _m,
-            }
-        else:  # Tension
-            est = ecmax / xu * abs(x)
-            fst = rebar.fs(est)
-
-            _f = self.area * fst
-            _m = _f * abs(x)
-            d = {
-                "type": "T",
-                "dc": self._dc,
-                "xc": self.xc,
-                "bars": self.bar_list(),
-                "area": self.area,
-                "x": x,
-                "es": est,
-                "fs": fst,
-                "fc": 0,
-                "F": _f,
-                "M": _m,
-            }
-        return d
+        r = layer_force(replace(self, rebar=rebar), xu, self.es(xu, ecmax), csb, conc)
+        tension = r.x < 0
+        # Here, strain, stress and force in tension are given as positive
+        sign = -1 if tension else 1
+        return {
+            "type": "T" if tension else "C",
+            "dc": self._dc,
+            "xc": self.xc,
+            "bars": self.bar_list(),
+            "area": self.area,
+            "x": r.x,
+            "es": sign * r.strain,
+            "fs": sign * r.fs,
+            "fc": r.fc,
+            "F": sign * r.F,
+            "M": r.M,
+        }
 
     def bar_list(self, sep=";") -> str:
         """Generate a string representation of the bars in this layer.
@@ -495,7 +466,7 @@ class RebarLayer:
         """
         return (b - (2 * clear_cover) - sum(self.dia)) / (len(self.dia) - 1)
 
-    def asdict(self, xu: float, sb: LSMStressBlock, conc: Concrete, ecmax: float = ecu) -> dict:  # pragma: no cover
+    def asdict(self, xu: float, sb: LSMStressBlock, conc: Concrete, ecmax: float = ecu) -> dict:
         """Generate a dictionary representation of the reinforcement layer.
 
         Args:
@@ -506,23 +477,62 @@ class RebarLayer:
         Returns:
             dict: A dictionary containing detailed results of the reinforcement layer
         """
-        x = self.x(xu)
-        es = ecmax / xu * x
-        fsc = self.rebar.fs(es)
-        fcc = sb._fc_(es) * conc.fd
-        F = self.area * (fsc - fcc)
-        d = {
+        r = layer_force(self, xu, self.es(xu, ecmax), sb, conc)
+        return {
             "fy": self.rebar.fy,
             "Bars": self.bar_list(),
             "xc": self.xc,
-            "Strain": es,
-            "Type": StressLabel[self.stress_type(xu)][0].capitalize(),
-            "f_s": fsc,
-            "f_c": fcc,
-            "F": F,
-            "M": F * x,
+            "Strain": r.strain,
+            "Type": StressLabel[r.stress_type][0].capitalize(),
+            "f_s": r.fs,
+            "f_c": r.fc,
+            "F": r.F,
+            "M": r.M,
         }
-        return d
+
+
+@dataclass(frozen=True)
+class LayerResult:
+    """Strain, stresses, force and moment in one layer of bars. They are positive in compression.
+
+    Attributes:
+        layer (RebarLayer): The layer of bars
+        x (float): Distance of the layer from the neutral axis, positive on the compression side
+        stress_type (StressType): Type of stress in the layer
+        strain (float): Strain in the bars
+        fs (float): Stress in the bars
+        fc (float): Stress in the concrete that the bars displace, zero if the layer is in tension
+        F (float): Force in the bars, less the force in the concrete that they displace
+        M (float): Moment of the force about the neutral axis
+    """
+
+    layer: RebarLayer
+    x: float
+    stress_type: StressType
+    strain: float
+    fs: float
+    fc: float
+    F: float
+    M: float
+
+
+def layer_force(layer: RebarLayer, xu: float, strain: float, csb: LSMStressBlock, conc: Concrete) -> LayerResult:
+    """Force and moment in a layer of bars.
+
+    Args:
+        layer (RebarLayer): Layer of bars in a section
+        xu (float): Distance from the compression edge to the neutral axis
+        strain (float): Strain at the layer, positive in compression
+        csb (LSMStressBlock): Concrete stress block
+        conc (Concrete): Concrete
+    """
+    x = layer.x(xu)
+    fs = layer.rebar.fs(strain)
+    fc = csb._fc_(strain) * conc.fd  # Zero in tension
+    F = layer.area * (fs - fc)
+    return LayerResult(
+        layer=layer, x=x, stress_type=layer.stress_type(xu), strain=strain, fs=fs, fc=fc, F=F, M=F * x
+    )
 
 
 @dataclass(frozen=True)
@@ -835,7 +845,7 @@ class Stirrups(ShearReinforcement):
         s = f"{sh_rein} Stirrups: {self.rebar.label} "
         s += f"{self._nlegs}-{self._bar_dia} @ {self._sv} c/c"
         if self._alpha_deg != 90:
-            s += " inclined at {self._alpha_deg} degrees"
+            s += f" inclined at {self._alpha_deg} degrees"
         s += f" (Asv = {self.Asv:.2f})"
         return s
 
@@ -873,7 +883,7 @@ class Stirrups(ShearReinforcement):
         data = {
             "sh_type": self.get_type(),
             "label": "Stirrups",
-            "type": "Vertical",
+            "type": "Vertical" if self._alpha_deg == 90 else "Inclined",
             "fy": self.rebar.fy,
             "bar_dia": self.bar_dia,
             "legs": self.nlegs,

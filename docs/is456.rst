@@ -11,5 +11,7 @@ This section describes the assumptions and models used to repesent material beha
    is456/stressblock
    is456/rebar
    is456/section
+   is456/analysis
+   is456/report
    is456/design
    is456/detailing

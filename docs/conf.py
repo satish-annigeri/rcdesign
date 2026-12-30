@@ -50,3 +50,6 @@ autodoc_default_options = {
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 autoapi_root = "docs/source/api"
+
+# List attributes as part of the class, since autodoc also gives each one its own entry
+napoleon_use_ivar = True
