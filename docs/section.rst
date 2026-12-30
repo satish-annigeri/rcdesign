@@ -32,7 +32,7 @@ A flanged section can be a T section with the flange extending on both sides of 
 Rectangular Beam Sections
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``RectBeamSection`` class represents a beam section, and it is expected to be subjected to bending, shear and torsion. Additional attributes of a ``RectBeamSection`` are:
+The ``RectBeamSection`` class represents a rectangular beam section, and it is expected to be subjected to bending, shear and torsion. Additional attributes of a ``RectBeamSection`` are:
 1. ``b``: Breadth of the beam, in mm
 2. ``D``: Overall depth of the beam, in mm
 3. ``long_steel``: Object of type ``RebarGroup``, representing longitudinal reinforcement bars. The group of reinforcement bars, in turn, may consist of one or more layers of reinforcement bars, placed parallel to the edge of size ``b``.
@@ -41,10 +41,11 @@ The ``RectBeamSection`` class represents a beam section, and it is expected to b
 Flanged Beam Sections
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``FlagnedBeamSection`` is a child class of ``RectBeamSection`` and has all its atributes and many of its behaviours. Additional attributes of a ``FlangedBeamSection``, in addition to those already defined in the parent class ``RectBeamSection`` are:
+The ``FlangedBeamSection`` class represents a flanged beam section, with the flange at the compression edge. It has the same methods as ``RectBeamSection``, since both are derived from ``BeamSection``. Its attributes ``D``, ``long_steel`` and ``shear_steel`` are the same as those of ``RectBeamSection``. The others are:
 
-1. ``bf``: Breadth of the flange, in mm
-2. ``Df``: Depth of the flange, in mm
+1. ``bw``: Breadth of the web, in mm. It is also available as ``b``
+2. ``bf``: Breadth of the flange, including the web, in mm
+3. ``Df``: Depth of the flange, in mm
 
 
 Column Sections

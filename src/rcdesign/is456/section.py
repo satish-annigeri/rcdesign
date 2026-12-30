@@ -1,23 +1,24 @@
 """Class to represent reinforced concrete cross sections"""
 
+from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, ClassVar, List, Optional, Tuple, Union
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-# from abc import ABC, abstractmethod
 # from scipy.optimize import brentq  # type: ignore
 from rcdesign.brent import brent
 
-from rcdesign.is456 import report
+from rcdesign.is456 import report, shape
 from rcdesign.is456.analysis import (
     BeamResult,
     ColumnResult,
     ConcreteResult,
     ShearResult,
-    concrete_force,
+    compression_tension,
+    concrete_forces,
     shear_capacity,
-    total,
 )
+from rcdesign.is456.shape import Strip
 from rcdesign.is456.strain import StrainProfile
 from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.is456.concrete import Concrete
@@ -45,17 +46,23 @@ class DesignForceType(Enum):
     SHEARWALL = 4
 
 
-@dataclass(frozen=True)
-class RectBeamSection:
-    """RectBeamSection object represnts a rectangular beam section subjected to bending and shear.
+class BeamSection(ABC):
+    """Base class of the beam sections, which are subjected to bending and shear.
+
+    It has everything that does not depend on the shape of the section. A class derived from it is a frozen dataclass that
+    has the attributes below, and gives the shape as :attr:`strips`.
 
     A section cannot be changed after it is created. ``long_steel`` of the section is a copy of the group given, in which
     the position of each layer in this section is known. The group given does not change.
 
-    Returns
-    -------
-    RectBeamSection
-        _description_
+    Attributes:
+        b (float): Breadth that resists shear. It is the breadth of the web for a flanged section
+        D (float): Overall depth
+        csb (LSMStressBlock): Concrete stress block
+        conc (Concrete): Concrete
+        long_steel (RebarGroup): Longitudinal reinforcement
+        shear_steel (ShearRebarGroup): Shear reinforcement
+        clear_cover (float): Clear cover to the reinforcement
     """
 
     b: float
@@ -67,6 +74,15 @@ class RectBeamSection:
     clear_cover: float
 
     design_force_type: ClassVar[DesignForceType] = DesignForceType.BEAM
+
+    @property
+    @abstractmethod
+    def strips(self) -> Tuple[Strip, ...]:
+        """Shape of the concrete, as rectangular strips"""
+
+    @abstractmethod
+    def _format(self, result: BeamResult) -> str:
+        """The result as text"""
 
     def __post_init__(self):
         object.__setattr__(self, "long_steel", self.long_steel.calc_xc(self.D))
@@ -96,19 +112,17 @@ class RectBeamSection:
         """Compression force and its moment, and tension force and its moment, all positive. Moments are about the
         neutral axis"""
         strain = self.strain_profile(xu, ecmax)
-        steel = self._steel(strain)
-        Fc, Mc = total(self._concrete(strain))
-        Fsc, Msc = total([r for r in steel if r.x > 0])
-        Fst, Mst = total([r for r in steel if r.x < 0])
-        return Fc + Fsc, Mc + Msc, -Fst, Mst
+        return compression_tension(self._concrete(strain), self._steel(strain))
 
     def strain_profile(self, xu: float, ecmax: Optional[float] = None) -> StrainProfile:
         """Distribution of strain over the depth of the section"""
         return self.csb.strain_profile(xu, self.D, ecmax)
 
     def _concrete(self, strain: StrainProfile) -> Tuple[ConcreteResult, ...]:
-        """Forces in the parts of the concrete"""
-        return (concrete_force("Concrete", self.b, 0, strain.xu, strain, self.csb, self.conc),)
+        """Forces in the strips of concrete"""
+        if strain.xu > self.D:
+            raise ValueError(f"Neutral axis at a depth of {strain.xu} is outside the beam section of depth {self.D}")
+        return concrete_forces(self.strips, strain, self.csb, self.conc)
 
     def _steel(self, strain: StrainProfile) -> Tuple[LayerResult, ...]:
         """Forces in the layers of longitudinal steel"""
@@ -116,9 +130,6 @@ class RectBeamSection:
 
     def _shear(self, xu: float) -> ShearResult:
         return shear_capacity(self.b, self.eff_d(xu), self.long_steel.Ast(xu), self.conc, self.shear_steel)
-
-    def _format(self, result: BeamResult) -> str:
-        return report.rect_beam_report(result)
 
     def xu(self, ecmax: Optional[float] = None) -> Union[float, Any]:
         dc_max = 10
@@ -207,40 +218,72 @@ class RectBeamSection:
         return ast, asc
 
 
-"""Class to repersent flanged section"""
+@dataclass(frozen=True, repr=False)
+class RectBeamSection(BeamSection):
+    """Rectangular beam section subjected to bending and shear.
+
+    Attributes:
+        b (float): Breadth
+        D (float): Overall depth
+        csb (LSMStressBlock): Concrete stress block
+        conc (Concrete): Concrete
+        long_steel (RebarGroup): Longitudinal reinforcement
+        shear_steel (ShearRebarGroup): Shear reinforcement
+        clear_cover (float): Clear cover to the reinforcement
+    """
+
+    b: float
+    D: float
+    csb: LSMStressBlock
+    conc: Concrete
+    long_steel: RebarGroup
+    shear_steel: ShearRebarGroup
+    clear_cover: float
+
+    @property
+    def strips(self) -> Tuple[Strip, ...]:
+        """Shape of the concrete, one strip"""
+        return shape.rectangular(self.b, self.D)
+
+    def _format(self, result: BeamResult) -> str:
+        return report.rect_beam_report(result)
 
 
-@dataclass(frozen=True, init=False, repr=False)
-class FlangedBeamSection(RectBeamSection):
-    b: float = field(init=False)  # Same as bw
+@dataclass(frozen=True, repr=False)
+class FlangedBeamSection(BeamSection):
+    """Flanged beam section subjected to bending and shear, with the flange at the compression edge.
+
+    Attributes:
+        bw (float): Breadth of the web. It is also available as ``b``
+        D (float): Overall depth, including the flange
+        bf (float): Breadth of the flange, including the web
+        Df (float): Depth of the flange
+        csb (LSMStressBlock): Concrete stress block
+        conc (Concrete): Concrete
+        long_steel (RebarGroup): Longitudinal reinforcement
+        shear_steel (ShearRebarGroup): Shear reinforcement
+        clear_cover (float): Clear cover to the reinforcement
+    """
+
     bw: float
+    D: float
     bf: float
     Df: float
+    csb: LSMStressBlock
+    conc: Concrete
+    long_steel: RebarGroup
+    shear_steel: ShearRebarGroup
+    clear_cover: float
 
-    def __init__(
-        self,
-        bw: float,
-        D: float,
-        bf: float,
-        Df: float,
-        csb: LSMStressBlock,
-        conc: Concrete,
-        long_steel: RebarGroup,
-        shear_steel: ShearRebarGroup,
-        clear_cover: float,
-    ):
-        super().__init__(bw, D, csb, conc, long_steel, shear_steel, clear_cover)
-        object.__setattr__(self, "bw", bw)
-        object.__setattr__(self, "bf", bf)
-        object.__setattr__(self, "Df", Df)
+    @property
+    def b(self) -> float:
+        """Breadth of the web, the same as ``bw``"""
+        return self.bw
 
-    def _concrete(self, strain: StrainProfile) -> Tuple[ConcreteResult, ...]:
-        """Forces in the web, over the full depth of the neutral axis, and in the flange outside the web"""
-        xu = strain.xu
-        return (
-            concrete_force("Web", self.bw, 0, xu, strain, self.csb, self.conc),
-            concrete_force("Flange", self.bf - self.bw, xu - min(xu, self.Df), xu, strain, self.csb, self.conc),
-        )
+    @property
+    def strips(self) -> Tuple[Strip, ...]:
+        """Shape of the concrete, the web and the flange outside the web"""
+        return shape.flanged(self.bw, self.D, self.bf, self.Df)
 
     def _format(self, result: BeamResult) -> str:
         return report.flanged_beam_report(result)
@@ -282,6 +325,11 @@ class RectColumnSection:
         object.__setattr__(self, "long_steel", self.long_steel.calc_xc(self.D))
 
     @property
+    def strips(self) -> Tuple[Strip, ...]:
+        """Shape of the concrete, one strip"""
+        return shape.rectangular(self.b, self.D)
+
+    @property
     def Asc(self) -> float:
         return self.long_steel.area
 
@@ -305,9 +353,9 @@ class RectColumnSection:
             ColumnResult: Result of the analysis
         """
         strain = self.strain_profile(xu)
-        concrete = concrete_force("Concrete", self.b, max(0.0, xu - self.D), xu, strain, self.csb, self.conc)
+        concrete = concrete_forces(self.strips, strain, self.csb, self.conc)
         steel = tuple(layer_force(L, strain, self.csb, self.conc) for L in self.long_steel.layers)
-        return ColumnResult(self, strain, (concrete,), steel)
+        return ColumnResult(self, strain, concrete, steel)
 
     def _format(self, result: ColumnResult) -> str:
         return report.rect_column_report(result)

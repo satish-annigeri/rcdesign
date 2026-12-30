@@ -26,7 +26,7 @@ The following classes have been implemented:
 4. A class **RebarLayer** to represent a single layer of reinforcement bars, defined as a list of bar diameters and the distance of the centre of the bars from the nearest edge. A class **RebarGroup** to represnt a list of layers of reinforcement bars.
 5. An abstract class **ShearReinforcement** to represent shear reinforcement. Two derived classes **Stirrups** and **BentupBars** to represent vertical/inclined stirrups and bent up bars, respectively.
 6. A class **ShearRebarGroup** to represent a group of shear reinforcement bars.
-7. A class **RectBeamSection** to represnt a reinforced concrete rectangular beam section. A derived class **FlangedBeamSection** to represnt flanged sections subejcted to flexure and shear, derived from **RectBeamSection**.
+7. An abstract class **BeamSection** to represent a reinforced concrete beam section subjected to flexure and shear. Two derived classes **RectBeamSection** and **FlangedBeamSection** to represent rectangular and flanged beam sections, respectively.
 8. A class *RectColumnSection** to represent a reinforced concrete rectangular coulmn section subjected to combined axial compression and bending about one axis.
 
 .. _changing-inputs:
@@ -70,7 +70,7 @@ The method ``analyse()`` of a section calculates everything once and returns a r
     res = colsec.analyse(300)   # Column, for a depth of the neutral axis of 300 mm
     res.Pu, res.Mu, res.e       # N, N mm about the centroidal axis, mm
 
-The calculations are in plain functions, ``concrete_force()`` and ``shear_capacity()`` in :mod:`rcdesign.is456.analysis` and ``layer_force()`` in :mod:`rcdesign.is456.rebar`. The functions that arrange the text are in :mod:`rcdesign.is456.report`.
+The calculations are in plain functions, ``concrete_forces()`` and ``shear_capacity()`` in :mod:`rcdesign.is456.analysis` and ``layer_force()`` in :mod:`rcdesign.is456.rebar`. The functions that arrange the text are in :mod:`rcdesign.is456.report`.
 
 .. _strain-profile:
 
@@ -90,6 +90,20 @@ The distribution of strain over the depth of a section is defined in one place, 
 
     # Columns and beams with an ultimate strain of 0.003
     csb = LSMStressBlock(ecu=0.003)
+
+.. _section-shape:
+
+Shape of a section
+---------------------
+
+The shape of the concrete is described as rectangular strips, in :mod:`rcdesign.is456.shape`. Each strip has a breadth, and the depths of its top and bottom edges from the compression edge. A rectangular beam or column is one strip. A flanged beam is two, the web over the full depth of the section and the flange outside the web. One function, ``concrete_forces()`` in :mod:`rcdesign.is456.analysis`, calculates the force and moment in the strips of any section.
+
+.. code-block:: python
+
+    >>> tsec.strips    # bw = 300, D = 475, bf = 800, Df = 150
+    (Strip(label='Web', b=300, top=0.0, bottom=475), Strip(label='Flange', b=500, top=0.0, bottom=150))
+
+A flanged section is not a kind of rectangular section. To check whether an object is a beam section of any shape, use ``isinstance(sec, BeamSection)``.
 
 Methods
 ------------

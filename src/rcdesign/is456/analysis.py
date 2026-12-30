@@ -14,11 +14,12 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Sequence, Tuple
 
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.rebar import LayerResult, ShearRebarGroup
+from rcdesign.is456.shape import Strip
 from rcdesign.is456.strain import StrainProfile
 from rcdesign.is456.stressblock import LSMStressBlock
 
 if TYPE_CHECKING:
-    from rcdesign.is456.section import RectBeamSection, RectColumnSection
+    from rcdesign.is456.section import BeamSection, RectColumnSection
 
 
 @dataclass(frozen=True)
@@ -85,14 +86,14 @@ class BeamResult:
     It can be unpacked into the depth of the neutral axis and the moment capacity, as in ``xu, Mu = sec.analyse()``.
 
     Attributes:
-        section (RectBeamSection): The section analysed
+        section (BeamSection): The section analysed
         strain (StrainProfile): Distribution of strain over the depth of the section
         concrete (tuple): A ``ConcreteResult`` for each part of the concrete, one for a rectangular section, and the web
             and the flange for a flanged section
         steel (tuple): A ``LayerResult`` for each layer of bars, in the same order as ``section.long_steel.layers``
     """
 
-    section: "RectBeamSection" = field(repr=False)
+    section: "BeamSection" = field(repr=False)
     strain: StrainProfile
     concrete: Tuple[ConcreteResult, ...]
     steel: Tuple[LayerResult, ...]
@@ -209,6 +210,32 @@ class ColumnResult:
 def total(parts: Sequence[ConcreteResult] | Sequence[LayerResult]) -> Tuple[float, float]:
     """Sum of the forces, and of their moments about the neutral axis"""
     return sum(p.F for p in parts), sum(p.M for p in parts)
+
+
+def compression_tension(
+    concrete: Sequence[ConcreteResult], steel: Sequence[LayerResult]
+) -> Tuple[float, float, float, float]:
+    """Compression force and its moment, and tension force and its moment, all positive. Moments are about the neutral
+    axis"""
+    Fc, Mc = total(concrete)
+    Fsc, Msc = total([r for r in steel if r.x > 0])
+    Fst, Mst = total([r for r in steel if r.x < 0])
+    return Fc + Fsc, Mc + Msc, -Fst, Mst
+
+
+def concrete_forces(
+    strips: Sequence[Strip], strain: StrainProfile, csb: LSMStressBlock, conc: Concrete
+) -> Tuple[ConcreteResult, ...]:
+    """Force and moment in each strip of a section of any shape. Only the part of a strip on the compression side of the
+    neutral axis carries a force
+
+    Args:
+        strips (Sequence[Strip]): Strips that make up the section
+        strain (StrainProfile): Distribution of strain over the depth of the section
+        csb (LSMStressBlock): Concrete stress block
+        conc (Concrete): Concrete
+    """
+    return tuple(concrete_force(s.label, s.b, *s.compressed(strain.xu), strain, csb, conc) for s in strips)
 
 
 def concrete_force(
