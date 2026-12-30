@@ -242,7 +242,7 @@ The output of the script must be
     fck    Breadth      Depth       ec_min        ec_max   Type   C (kN)  M (kNm)
     --------------------------------------------------------------------------------
         25     300.00     475.00   0.00000000    0.00350000      C   196.41     8.31
-        25     800.00     150.00                 0.00350000      C   327.36    13.85
+        25     500.00     150.00                 0.00350000      C   327.36    13.85
     --------------------------------------------------------------------------------
                                                                     523.77    22.16
 
@@ -269,6 +269,8 @@ The output of the script must be
     ========
     Mu = 208.25 kNm
     Vu = 189.58 kN
+
+In the table for concrete, the first row is for the web and the second is for the flange outside the web. Therefore the breadth in the second row is 800 - 300 = 500 mm.
 
 Rectangular Column
 ---------------------

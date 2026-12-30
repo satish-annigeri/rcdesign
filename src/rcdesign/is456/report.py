@@ -35,16 +35,17 @@ def rect_beam_report(res: BeamResult) -> str:
 
 
 def flanged_beam_report(res: BeamResult) -> str:
-    """Report of a flanged beam section"""
+    """Report of a flanged beam section. The breadth in the row of the flange is that outside the web, since the force in
+    that row is for the same breadth"""
     sec = res.section
     web, flange = res.concrete
-    s = f"{header(f'FLANGED BEAM SECTION - Web: {sec.b} x {sec.D}, Flange: {sec.bf} x {sec.Df}', '~')}\n"
+    s = f"{header(f'FLANGED BEAM SECTION - Web: {sec.bw} x {sec.D}, Flange: {sec.bf} x {sec.Df}', '~')}\n"
     s += f"{header('FLEXURE', '=')}\nEquilibrium NA = {res.xu:.2f} (ec_max = {res.ecmax:.6f})\n\n"
     hdr = f"{'fck':>6} {'Breadth':>10} {'Depth':>10} {'ec_min':>12}  {'ec_max':>12} {'Type':>6} {'C (kN)':>8} {'M (kNm)':>8}"
     s += f"{header(hdr)}\n"
     s += f"{sec.conc.fck:6.0f} {sec.bw:10.2f} {sec.D:10.2f} {web.ec_min:12.8f}  {web.ec_max:12.8f} {'C':>6} "
     s += f"{_force_moment(web.F, web.M)}\n"
-    s += f"{sec.conc.fck:6.0f} {sec.bf:10.2f} {sec.Df:10.2f} {' ':>12}  {flange.ec_max:12.8f} {'C':>6} "
+    s += f"{sec.conc.fck:6.0f} {flange.b:10.2f} {sec.Df:10.2f} {' ':>12}  {flange.ec_max:12.8f} {'C':>6} "
     s += f"{_force_moment(flange.F, flange.M)}\n"
     s += f"{underline(hdr)}\n{' ':>62} {_force_moment(*total(res.concrete))}\n\n"
     return s + _beam_steel(res, "C (kN)") + _shear(res.shear) + _beam_capacity(res)
