@@ -33,7 +33,7 @@ def test_neutral_axis_outside_section_as_in_clause_39_1(k):
     assert isclose(s.at(k * D - 3 / 7 * D), 0.002)
 
 
-@pytest.mark.parametrize("ecu", [0.0025, 0.003, 0.0035, 0.0045])
+@pytest.mark.parametrize("ecu", [0.0025, 0.003, 0.0035])
 def test_neutral_axis_outside_section_for_other_ultimate_strains(ecu):
     csb = LSMStressBlock(ecu=ecu)
     assert csb.strain_profile(D, D).ecmax == ecu
@@ -51,6 +51,14 @@ def test_strain_never_exceeds_an_ultimate_strain_less_than_ecy(k):
     assert s.ecmax == 0.0018
 
 
+@pytest.mark.parametrize("ecu", [0.0036, 0.0045, 0, -0.003])
+def test_ultimate_strain_is_limited_to_the_value_in_the_code(ecu):
+    with pytest.raises(ValueError, match="not more than 0.0035"):
+        LSMStressBlock(ecu=ecu)
+    with pytest.raises(ValueError, match="not more than 0.0035"):
+        replace(LSMStressBlock(), ecu=ecu)
+
+
 def test_invalid_input():
     csb = LSMStressBlock(ecu=0.003)
     with pytest.raises(ValueError, match="ecmax = 0.0035"):
@@ -62,7 +70,7 @@ def test_invalid_input():
     assert csb.strain_profile(0, D).ecmax == 0
 
 
-@pytest.mark.parametrize("ecu", [0.0018, 0.003, 0.0035, 0.0045])
+@pytest.mark.parametrize("ecu", [0.0018, 0.003, 0.0035])
 @pytest.mark.parametrize("k", [0.4, 0.7, 1.0, 1.05, 1.5])
 def test_column_uses_ultimate_strain_of_its_stress_block(ecu, k):
     """Compared with a calculation by strips that shares no code with the package, except the curve of the bars"""
@@ -97,7 +105,7 @@ def test_column_uses_ultimate_strain_of_its_stress_block(ecu, k):
 
 
 @pytest.mark.parametrize("section", [rect_doubly, flanged_na_in_web])
-@pytest.mark.parametrize("ecu", [0.0018, 0.003, 0.0045])
+@pytest.mark.parametrize("ecu", [0.0018, 0.003])
 def test_beam_uses_ultimate_strain_of_its_stress_block(section, ecu):
     sec = with_ecu(section(), ecu)
     res = sec.analyse()
@@ -106,8 +114,8 @@ def test_beam_uses_ultimate_strain_of_its_stress_block(section, ecu):
     assert res.Mu == sec.Mu(res.xu) == sec.analyse(ecu).Mu
     assert sec.C_T(200) == sec.C_T(200, ecu)
     assert repr(sec) == res.report() == sec.report(res.xu)
-    if ecu < 0.0035:  # The curve is the same, so this is the same as the standard stress block at a smaller strain
-        assert isclose(res.Mu, section().analyse(ecu).Mu)
+    # The curve is the same, so this is the same as the standard stress block at a smaller strain
+    assert isclose(res.Mu, section().analyse(ecu).Mu)
 
 
 @pytest.mark.parametrize("sec, xu", [(rect_doubly(), 150), (column(FE415, D), 300), (column(FE415, D), 675)])

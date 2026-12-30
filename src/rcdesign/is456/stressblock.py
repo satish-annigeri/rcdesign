@@ -27,7 +27,8 @@ class LSMStressBlock:
         ecy (float): Strain at which the stress reaches its design value. It also locates the point of fixed
             strain when the neutral axis is outside the section, see :func:`rcdesign.is456.strain.fixed_point`
         ecu (float): Ultimate strain in flexure. Sections with this stress block use it as the strain at the
-            compression edge, unless they are given another strain
+            compression edge, unless they are given another strain. It can be less than 0.0035, the value in
+            IS 456, but not more
         curve (Callable): Function that returns the stress, as a fraction of the design strength, for a
             strain of zero or more
         breaks (tuple): Strains at which the curve changes from one form to another. The integration is exact
@@ -41,6 +42,8 @@ class LSMStressBlock:
     breaks: tuple[float, ...] | None = None
 
     def __post_init__(self):
+        if not 0 < self.ecu <= const.ecu:
+            raise ValueError(f"ecu = {self.ecu} must be more than 0 and not more than {const.ecu}, as per IS 456:2000")
         if (self.curve is None) != (self.breaks is None):
             raise ValueError("Give both curve and breaks, or neither")
         if self.breaks is not None:
