@@ -1,7 +1,6 @@
 """Flange at the top or the bottom, and sagging and hogging moments"""
 
 from dataclasses import replace
-from math import pi, sqrt
 
 import pytest
 
@@ -9,7 +8,7 @@ from rcdesign.is456.rebar import RebarGroup, RebarLayer
 from rcdesign.is456.section import FlangedBeamSection, RectBeamSection
 from rcdesign.is456.shape import Edge, FlangePosition, Strip, flanged
 from tests.test_design import TestFlangedDesign as Flanged
-from tests.test_design import analysed
+from tests.test_design import analysed, lumped
 from tests.test_reference_results import flanged_na_in_web, rect_doubly
 
 DIA = 20
@@ -80,9 +79,10 @@ def test_design_can_be_used_as_a_tuple():
 def test_bars_at_the_edges_given_resist_the_moment(position, Mu):
     sec = tee(position)
     des = sec.design_singly(DIA, Mu)
-    s = 1 if des.tension_edge == "top" else -1  # Positive distances are from the top
-    rebar = sec.long_steel.layers[-1].rebar
-    layers = [RebarLayer(rebar, [sqrt(4 * a / pi)], x) for a, x in ((des.Ast, s * 35), (des.Asc, -s * 35)) if a]
+    layers = lumped(sec, DIA, *des, des)
+    if des.tension_edge == "top":  # Positive distances are from the top
+        layers = [L.inverted() for L in layers]
+    assert [L.dc > 0 for L in layers] == [L.dc > 0 for L in (*des.compression_layers[:1], *des.tension_layers[:1])]
     placed = replace(sec, long_steel=RebarGroup(layers))
     assert (placed if Mu > 0 else placed.inverted()).analyse().Mu == pytest.approx(abs(Mu), rel=1e-6)
 
@@ -90,8 +90,9 @@ def test_bars_at_the_edges_given_resist_the_moment(position, Mu):
 def test_deep_flange_in_tension_is_not_ignored():
     """The neutral axis is within the flange, though the flange is at the tension edge"""
     sec = replace(tee("bottom"), Df=375)
-    Ast, Asc = sec.design_singly(DIA, 250e6)
-    res = analysed(sec, DIA, Ast, Asc)
+    des = sec.design_singly(DIA, 250e6)
+    Ast, Asc = des
+    res = analysed(sec, DIA, Ast, Asc, des)
     assert res.xu > 100 and res.concrete[1].F > 0
     assert res.Mu == pytest.approx(250e6, rel=1e-6)
     assert Asc == 0 < rect(300).design_singly(DIA, 250e6).Asc

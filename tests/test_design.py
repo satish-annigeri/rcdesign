@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 from math import pi, sqrt, isclose, ceil
 
@@ -100,11 +101,24 @@ class TestLSMBeamSafetyFactors:
         assert isclose(beam.reqd_Ast(fck, fy, b, d, Mulim), C / (fy / gamma_ms))
 
 
-def analysed(sec, dia, Ast, Asc):
-    """The section with exactly the areas of steel given, at the depths assumed in design"""
-    dc = sec.clear_cover + dia / 2
+def centroid(layers):
+    """Distance of the centroid of layers of bars from the edge that they are near"""
+    return sum(L.area * abs(L.dc) for L in layers) / sum(L.area for L in layers)
+
+
+def lumped(sec, dia, Ast, Asc, des=None):
+    """Exactly the areas of steel given, at the centroids of the bars of the design ``des``, or in one layer each"""
+    dc = dt = sec.clear_cover + dia / 2
+    if des:
+        dt = centroid(des.tension_layers)
+        dc = centroid(des.compression_layers) if Asc else dc
     rebar = sec.long_steel.layers[-1].rebar
-    layers = [RebarLayer(rebar, [sqrt(4 * a / pi)], x) for a, x in ((Asc, dc), (Ast, -dc)) if a]
+    return [RebarLayer(rebar, [sqrt(4 * a / pi)], x) for a, x in ((Asc, dc), (Ast, -dt)) if a]
+
+
+def analysed(sec, dia, Ast, Asc, des=None):
+    """The section with the bars given by ``lumped()``"""
+    layers = lumped(sec, dia, Ast, Asc, des)
     return replace(sec, long_steel=RebarGroup(layers)).analyse()
 
 
@@ -130,13 +144,14 @@ class TestFlangedDesign:
     @pytest.mark.parametrize("Mu, in_flange, doubly", [(250e6, True, False), (450e6, False, False), (650e6, False, True)])
     def test_section_designed_resists_the_moment(self, Mu, in_flange, doubly):
         sec = self.section()
-        Ast, Asc = sec.design_singly(self.DIA, Mu)
-        res = analysed(sec, self.DIA, Ast, Asc)
+        des = sec.design_singly(self.DIA, Mu)
+        Ast, Asc = des
+        res = analysed(sec, self.DIA, Ast, Asc, des)
         assert res.Mu == pytest.approx(Mu, rel=1e-6)
         assert (res.xu <= self.DF) == in_flange
         assert (Asc > 0) == doubly
         if doubly:
-            assert res.xu == pytest.approx(xumax_d(415) * self.d, rel=1e-6)
+            assert res.xu == pytest.approx(xumax_d(415) * des.d, rel=1e-6)
 
     @pytest.mark.parametrize("fy", [250, 415, 500])
     @pytest.mark.parametrize("Df", [60, 150])
@@ -162,7 +177,7 @@ class TestFlangedDesign:
         web = mulim_const(415) * 25 * self.BW * self.d**2
         flange = fcd * (self.BF - self.BW) * 60 * (self.d - 30)
         assert sec._Mulim(sec.long_steel.layers[-1].rebar, self.d) == pytest.approx(web + flange)
-        Ast, Asc = sec.design_singly(self.DIA, web + flange)
+        Ast, Asc = sec._reqd_steel(sec.long_steel.layers[-1].rebar, self.d, self.D - self.d, web + flange)
         assert Ast == pytest.approx((17 / 21 * fcd * self.BW * xu + fcd * (self.BF - self.BW) * 60) / (415 / 1.15))
         assert Asc == pytest.approx(0, abs=1e-6)
 
@@ -205,26 +220,34 @@ class TestSteelLimits:
             assert sec.design_singly(self.DIA, Mu)[0] == pytest.approx(Ast_min, rel=1e-6)
             assert sec.design_singly(self.DIA, 1.01 * Mu)[0] > 1.005 * Ast_min
 
-    @pytest.mark.parametrize("which, fy, fck, name", [(0, 415, 25, "tension"), (1, 415, 25, "tension"), (0, 500, 15, "compression")])
+    @pytest.mark.parametrize(
+        "which, fy, fck, name", [(0, 415, 25, "tension"), (1, 415, 25, "tension"), (0, 500, 15, "compression")]
+    )
     def test_maximum_steel(self, which, fy, fck, name):
-        """The largest moment for which the area is allowed, and one a little more"""
-        area_max = 0.04 * self.B * self.D
+        """The areas are within the limit up to some moment, and there is an error for any larger moment"""
         sec = self.sections(fy, fck)[which]
         if name == "compression":  # bars near the neutral axis have a low stress, so more area is required
-            sec = replace(sec, clear_cover=65)
-        i = 0 if name == "tension" else 1
-        rebar = sec.long_steel.layers[-1].rebar
-        dc = sec.clear_cover + self.DIA / 2
+            sec = replace(sec, clear_cover=50)
+        failed, largest = False, 0
+        for Mu in range(200, 1200, 10):
+            try:
+                des = sec.design_singly(self.DIA, Mu * 1e6)
+            except ValueError as e:
+                if not failed:
+                    assert re.search(f"{name} reinforcement .* 5700 mm.* larger section", str(e))
+                failed = True
+            else:
+                assert not failed
+                assert des.Ast <= des.Ast_provided <= 5700 and des.Asc <= des.Asc_provided <= 5700
+                largest = max(largest, des.Ast_provided, des.Asc_provided)
+        assert failed and largest > 0.7 * 5700
 
-        def area(Mu):
-            return sec._reqd_steel(rebar, self.D - dc, dc, Mu)[i]
-
-        # The areas vary linearly with the moment beyond the limiting moment
-        M1, M2 = 1.1 * sec._Mulim(rebar, self.D - dc), 1.2 * sec._Mulim(rebar, self.D - dc)
-        Mu = M1 + (area_max - area(M1)) * (M2 - M1) / (area(M2) - area(M1))
-        assert sec.design_singly(self.DIA, Mu * (1 - 1e-6))[i] == pytest.approx(area_max, rel=1e-4)
-        with pytest.raises(ValueError, match=f"{name} reinforcement .* 5700 mm.* larger section"):
-            sec.design_singly(self.DIA, Mu * (1 + 1e-6))
+    def test_area_of_whole_bars_is_also_limited(self):
+        """18 bars of 20 mm are 5655 mm^2, and 19 are 5969 mm^2"""
+        sec = self.sections()[0]
+        sec._check_bars([(18, 35)], [], 20)
+        with pytest.raises(ValueError, match="tension reinforcement in whole bars of diameter 20 mm, 5969 mm.* 5700 mm"):
+            sec._check_bars([(19, 35)], [], 20)
 
     def test_limits_for_hogging_moment(self):
         """The limits are for the breadth of the web, whichever edge the flange is at"""
@@ -255,13 +278,13 @@ class TestDesignStrain:
 
     def test_compression_steel_by_hand(self):
         rect, _ = self.sections(LSMStressBlock(ecu=0.003))
-        d, dc, fd, fcd = 440, 35, 415 / 1.15, 0.67 * 25 / 1.5
-        Mu, Mulim, xu = 450e6, mulim_const(415) * 25 * 300 * d**2, xumax_d(415) * d
+        d, dc, fd, fcd = 434, 41, 415 / 1.15, 0.67 * 25 / 1.5
+        Mu, Mulim, xu = 400e6, mulim_const(415) * 25 * 300 * d**2, xumax_d(415) * d
         esc = 0.0035 * (xu - dc) / xu
         assert esc > 0.002  # so the concrete displaced by the bars is at its design stress
         fsc = rect.long_steel.layers[0].rebar.fs(esc)
         Asc = (Mu - Mulim) / ((d - dc) * (fsc - fcd))
-        assert rect.design_singly(self.DIA, Mu)[1] == pytest.approx(Asc)
+        assert rect.design_singly(32, Mu)[1] == pytest.approx(Asc)
         assert fsc < fd
 
 
