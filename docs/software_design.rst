@@ -49,6 +49,29 @@ To use a different value, create another object, either directly or from an exis
     sv = Stirrups(fe415, 2, 8).calc_sv(Vus, d)
     stirrups = Stirrups(fe415, 2, 8, sv)
 
+.. _analysis-result:
+
+Results of analysis
+---------------------
+
+The method ``analyse()`` of a section calculates everything once and returns a result. Methods such as ``Mu()``, ``Vu()`` and ``C_M()`` take their values from the same calculation, and ``report()`` only prints the result. Therefore a report cannot differ from the analysis.
+
+.. code-block:: python
+
+    res = sec.analyse(0.0035)   # Finds the neutral axis from equilibrium
+    res.xu, res.Mu, res.Vu      # mm, N mm, N
+    for r in res.steel:         # Each layer of bars. Compression is positive
+        print(r.layer.xc, r.strain, r.fs, r.fc, r.F, r.M)
+    print(res.report())
+
+    xu, Mu = sec.analyse(0.0035)            # The result of a beam can also be unpacked
+    res = sec.analyse(0.0035, xu=150)       # For a chosen depth of the neutral axis
+
+    res = colsec.analyse(300)   # Column, for a depth of the neutral axis of 300 mm
+    res.Pu, res.Mu, res.e       # N, N mm about the centroidal axis, mm
+
+The calculations are in plain functions, ``concrete_force()`` and ``shear_capacity()`` in :mod:`rcdesign.is456.analysis` and ``layer_force()`` in :mod:`rcdesign.is456.rebar`. The functions that arrange the text are in :mod:`rcdesign.is456.report`.
+
 Methods
 ------------
 
