@@ -14,6 +14,9 @@ VERSION_FILES = {
     "uv.lock": r'^(name = "rcdesign"\r?\nversion = ")[^"]+',
     "src/rcdesign/__about__.py": r'^(__version__ = ")[^"]+',
     "docs/conf.py": r'^(release = ")[^"]+',
+    # The badge holds the version itself: GitHub and PyPI keep their own copy of each image, so a badge
+    # whose address stays the same can show an old version long after a release.
+    "README.md": r"(https://img\.shields\.io/badge/pypi-v)[^-]+(?=-)",
 }
 
 

@@ -8,7 +8,7 @@ Documentation for ``rcdesign``
 
 .. image:: https://img.shields.io/github/license/satish-annigeri/rcdesign
    :alt: License
-   :target: https://github.com/satish-annigeri/rcdesign/blob/main/LICENSE
+   :target: https://github.com/satish-annigeri/rcdesign/blob/HEAD/LICENSE.md
 
 .. image:: https://img.shields.io/pypi/v/rcdesign
    :alt: PyPI Version
@@ -18,7 +18,7 @@ Documentation for ``rcdesign``
    :alt: Documentation Status
    :target: https://rcdesign.readthedocs.io/en/latest/
 
-.. image:: https://img.shields.io/pypi/dm/your-package
+.. image:: https://img.shields.io/pypi/dm/rcdesign
    :alt: PyPI Monthly Downloads
    :target: https://pypi.org/project/rcdesign/
 
