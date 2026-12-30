@@ -4,7 +4,7 @@ from math import sqrt
 
 import numpy as np
 
-import rcdesign.is456 as is456
+from rcdesign.is456 import constants as const
 
 # from rcdesign.stressblock import StressBlock
 
@@ -32,8 +32,8 @@ class LSMStressBlock:
     """
 
     label: str = "IS 456 LSM"
-    ecy: float = is456.ecy
-    ecu: float = is456.ecu
+    ecy: float = const.ecy
+    ecu: float = const.ecu
     curve: Callable[[float], float] | None = None
     breaks: tuple[float, ...] | None = None
 
@@ -71,7 +71,7 @@ class LSMStressBlock:
         else:  # Axial compression with NA outside the section
             return k - (1 - self.ecy / self.ecu)
 
-    def ec(self, z: float, k: float, ecmax: float = is456.ecu) -> float:
+    def ec(self, z: float, k: float, ecmax: float = const.ecu) -> float:
         """Strain at distance z from the neutral axis, as a multiple of ecy"""
         ecmax = self.isvalid_ecmax(ecmax)
         k = self.isvalid_k(k)
@@ -94,7 +94,7 @@ class LSMStressBlock:
             return 0.0
         return self._stress(ec)
 
-    def fc(self, z: float, k: float, ecmax: float = is456.ecu) -> float:
+    def fc(self, z: float, k: float, ecmax: float = const.ecu) -> float:
         """Stress at distance z from the neutral axis, as a fraction of the design strength"""
         ec = self.ec(z, k, ecmax)
         if ec <= 0:
@@ -127,11 +127,11 @@ class LSMStressBlock:
                 M += f * z
         return C, M
 
-    def C(self, z1: float, z2: float, k: float, ecmax: float = is456.ecu) -> float:
+    def C(self, z1: float, z2: float, k: float, ecmax: float = const.ecu) -> float:
         """Compression force between z1 and z2 from the neutral axis, as a fraction of fd * b * D"""
         return self._integrate(z1, z2, k, ecmax)[0]
 
-    def M(self, z1: float, z2: float, k: float, ecmax: float = is456.ecu) -> float:
+    def M(self, z1: float, z2: float, k: float, ecmax: float = const.ecu) -> float:
         """Moment about the neutral axis of the compression force C, as a fraction of fd * b * D**2"""
         return self._integrate(z1, z2, k, ecmax)[1]
 

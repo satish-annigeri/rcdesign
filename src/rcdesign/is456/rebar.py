@@ -12,7 +12,8 @@ import numpy.typing as npt
 from abc import ABC, abstractmethod
 import numpy as np
 
-from rcdesign.is456 import ecu
+from rcdesign.is456 import constants as const
+from rcdesign.is456.constants import ecu
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.utils import deg2rad
@@ -104,9 +105,9 @@ class Rebar(ABC):  # pragma: no cover
 
     label: str
     fy: float
-    gamma_m: float = 1.15
+    gamma_m: float = float(const.gamma_s)
     density: float = 78.5
-    Es: float = 2e5
+    Es: float = const.Es
     rebar_type: RebarType = RebarType.REBAR_HYSD
 
     @property
@@ -114,7 +115,7 @@ class Rebar(ABC):  # pragma: no cover
         return self.fy / self.gamma_m
 
     def es_min(self) -> float:
-        return self.fd / self.Es + 0.002
+        return self.fd / self.Es + const.es_inel
 
     @abstractmethod
     def fs(self, es: float) -> float:
@@ -165,12 +166,7 @@ class RebarHYSD(Rebar):
         Es (float): Modulus of elasticity of the reinforcement bar (default: 2e5 N/mm^2)
     """
 
-    inel: npt.NDArray[np.float64] = np.array(
-        [
-            [0.8, 0.85, 0.9, 0.95, 0.975, 1.0],
-            [0.0, 0.0001, 0.0003, 0.0007, 0.001, 0.002],
-        ]
-    ).T
+    inel: npt.NDArray[np.float64] = const.inel_strain.copy()
 
     def __init__(self, label: str, fy: float):
         super().__init__(label, fy)

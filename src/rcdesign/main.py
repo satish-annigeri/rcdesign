@@ -3,6 +3,7 @@ import sys
 
 from rcdesign import __version__
 from rcdesign.is456.stressblock import LSMStressBlock
+from rcdesign.is456.constants import ecu
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.rebar import (
     RebarHYSD,
@@ -28,9 +29,9 @@ def main():
     sh_st = ShearRebarGroup([Stirrups(fe415, 2, 8, 150)])
 
     sec = RectBeamSection(230, 450, sb, m20, steel, sh_st, 25)
-    xu = sec.xu(0.0035)
+    xu = sec.xu(ecu)
     print("Example 1\n")
-    print(sec.report(xu, 0.0035))
+    print(sec.report(xu, ecu))
     print(f"{'=' * 80}\n")
 
     # Doubly reinforced section
@@ -45,6 +46,6 @@ def main():
     sh_st = ShearRebarGroup([Stirrups(fe415, 2, 8, 150)])
 
     sec = RectBeamSection(230, 450, sb, m20, steel, sh_st, 25)
-    xu = sec.xu(0.0035)
+    xu = sec.xu(ecu)
     print("Example 2\n")
-    print(sec.report(xu, 0.0035))
+    print(sec.report(xu, ecu))

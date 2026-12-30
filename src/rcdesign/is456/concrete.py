@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from math import sqrt
 import numpy as np
 
+from rcdesign.is456.constants import fck_factor, gamma_c
+
 # Concrete class
 """Concrete class with stress-strain properties as defined in IS456:2000"""
 
@@ -19,7 +21,7 @@ class Concrete:
 
     label: str
     fck: float
-    gamma_m: float = 1.5
+    gamma_m: float = float(gamma_c)
     density: float = 25.0
 
     def __repr__(self) -> str:
@@ -39,7 +41,7 @@ class Concrete:
     @property
     def fd(self) -> float:
         """float: Design strength of concrete as per IS 456:2000"""
-        return 0.67 * self.fck / self.gamma_m
+        return fck_factor * self.fck / self.gamma_m
 
     def tauc(self, pt: float) -> float:
         """Returns permissible design shear stress in concrete as per IS 456:2000
