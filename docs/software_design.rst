@@ -96,7 +96,7 @@ The distribution of strain over the depth of a section is defined in one place, 
 Shape of a section
 ---------------------
 
-The shape of the concrete is described as rectangular strips, in :mod:`rcdesign.is456.shape`. Each strip has a breadth, and the depths of its top and bottom edges from the compression edge. A rectangular beam or column is one strip. A flanged beam is two, the web over the full depth of the section and the flange outside the web. One function, ``concrete_forces()`` in :mod:`rcdesign.is456.analysis`, calculates the force and moment in the strips of any section.
+The shape of the concrete is described as rectangular strips, in :mod:`rcdesign.is456.shape`. Each strip has a breadth, and the depths of its top and bottom edges from the compression edge. A rectangular beam or column is one strip. A flanged beam is two, the web over the full depth of the section and the flange outside the web, which is at the compression edge or the tension edge depending on the position of the flange. One function, ``concrete_forces()`` in :mod:`rcdesign.is456.analysis`, calculates the force and moment in the strips of any section.
 
 .. code-block:: python
 
@@ -140,7 +140,7 @@ Following funcationality has been implemented for the different classes:
     * Position of the neutral axis :math:`x_u`, calculated iteratively to satisfy equilibrium,
     * Shear force capacity of a section for a given shear reinforcement in the form of vertical or inclined stirrups,
     * Spacing of vertical or inclined stirrups for a given design shear force
-    * Areas of tension and compression reinforcement required for a given bending moment, using ``design_singly()``. For flanged sections, the stress block is integrated over the web and the flange. The approximate formulas in IS 456 Annex G are not used. The areas are within the limits for beams in IS 456, 26.5.1. If the moment requires less than the minimum tension reinforcement :math:`0.85 b d / f_y`, the minimum is returned. If it requires more tension or compression reinforcement than the maximum :math:`0.04 b D`, there is a ``ValueError``, since a larger section is necessary. For flanged sections, :math:`b` in these limits is the breadth of the web
+    * Areas of tension and compression reinforcement required for a given bending moment, using ``design_singly()``. For flanged sections, the stress block is integrated over the web and the flange. The approximate formulas in IS 456 Annex G are not used. The areas are within the limits for beams in IS 456, 26.5.1. If the moment requires less than the minimum tension reinforcement :math:`0.85 b d / f_y`, the minimum is returned. If it requires more tension or compression reinforcement than the maximum :math:`0.04 b D`, there is a ``ValueError``, since a larger section is necessary. For flanged sections, :math:`b` in these limits is the breadth of the web. The moment is positive if sagging and negative if hogging. The sign, with the position of the flange, decides which edge is in tension and whether the flange is in compression
 
 7. **RectColumnSection**: Calculation of:
     * Total axial compression force and bending moment about the neutral axis for a given position of the neutral axis.

@@ -41,11 +41,43 @@ The ``RectBeamSection`` class represents a rectangular beam section, and it is e
 Flanged Beam Sections
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``FlangedBeamSection`` class represents a flanged beam section, with the flange at the compression edge. It has the same methods as ``RectBeamSection``, since both are derived from ``BeamSection``. Its attributes ``D``, ``long_steel`` and ``shear_steel`` are the same as those of ``RectBeamSection``. The others are:
+The ``FlangedBeamSection`` class represents a flanged beam section, with the flange at the top or the bottom. It has the same methods as ``RectBeamSection``, since both are derived from ``BeamSection``. Its attributes ``D``, ``long_steel`` and ``shear_steel`` are the same as those of ``RectBeamSection``. The others are:
 
 1. ``bw``: Breadth of the web, in mm. It is also available as ``b``
 2. ``bf``: Breadth of the flange, including the web, in mm
 3. ``Df``: Depth of the flange, in mm
+4. ``flange_position``: ``"top"``, which is the default, or ``"bottom"``
+
+Sign of the Bending Moment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A sagging moment is positive, with tension at the bottom. A hogging moment is negative, with tension at the top. ``design_singly()`` decides from the sign of the moment and the position of the flange how the section is designed:
+
+=============== ============== ============ ==========================================
+Flange position Moment         Tension edge Designed as
+=============== ============== ============ ==========================================
+Top             Sagging (+)    Bottom       Flanged
+Top             Hogging (-)    Top          Rectangular, with the breadth of the web
+Bottom          Sagging (+)    Bottom       Rectangular, with the breadth of the web
+Bottom          Hogging (-)    Top          Flanged
+=============== ============== ============ ==========================================
+
+For a rectangular section, the sign decides only which edge is in tension. For example, for the support of a continuous beam with a slab at the top:
+
+.. code-block:: python
+
+    tsec = FlangedBeamSection(300, 475, 800, 150, sb, m25, main_steel, shear_steel, 25, flange_position="top")
+    des = tsec.design_singly(20, -150e6)
+    print(des.Ast, des.Asc)   # areas of tension and compression reinforcement
+    print(des.tension_edge)   # top
+    print(des.flanged)        # False
+    Ast, Asc = des            # only the areas
+
+Analysis is always for a sagging moment, with compression at the top. The distance of a layer of bars is from the top if it is positive, and from the bottom if it is negative. To analyse the section for a hogging moment, turn it upside down with ``inverted()``, which also moves the bars. The depth of the neutral axis is then from the bottom of the original section:
+
+.. code-block:: python
+
+    xu, Mu = tsec.inverted().analyse()
 
 
 Column Sections
