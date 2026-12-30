@@ -72,6 +72,25 @@ The method ``analyse()`` of a section calculates everything once and returns a r
 
 The calculations are in plain functions, ``concrete_force()`` and ``shear_capacity()`` in :mod:`rcdesign.is456.analysis` and ``layer_force()`` in :mod:`rcdesign.is456.rebar`. The functions that arrange the text are in :mod:`rcdesign.is456.report`.
 
+.. _strain-profile:
+
+Strain profile
+---------------------
+
+The distribution of strain over the depth of a section is defined in one place, :mod:`rcdesign.is456.strain`. The concrete, the bars and the reports all take their strains from it. It is a straight line through zero at the neutral axis and through one more point:
+
+* When the neutral axis is within the section, the strain is ``ecmax`` at the compression edge. The default is ``ecu`` of the stress block. Beams can be analysed with a smaller value.
+* When the neutral axis is outside the section, which is possible in columns, the strain is ``ecy`` at the depth :math:`(1 - \epsilon_{cy} / \epsilon_{cu}) D` from the compression edge. For the strains in IS 456 this depth is :math:`3D/7`, and the strain at the compression edge is 0.0035 less 0.75 times the strain at the least compressed edge, as in clause 39.1. IS 456 gives the rule only for these strains. For other values of ``ecy`` and ``ecu``, the same line is used, so that the strain at the compression edge changes from ``ecu`` when :math:`x_u = D` to ``ecy`` under pure axial compression.
+
+.. code-block:: python
+
+    strain = colsec.analyse(600).strain   # Neutral axis outside a column of depth 450 mm
+    strain.ecmax, strain.ecmin            # Strains at the two edges
+    strain.at(200)                        # Strain at 200 mm from the neutral axis
+
+    # Columns and beams with an ultimate strain of 0.003
+    csb = LSMStressBlock(ecu=0.003)
+
 Methods
 ------------
 

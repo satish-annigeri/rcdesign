@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Sequence, Tuple
 
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.rebar import LayerResult, ShearRebarGroup
+from rcdesign.is456.strain import StrainProfile
 from rcdesign.is456.stressblock import LSMStressBlock
 
 if TYPE_CHECKING:
@@ -85,18 +86,26 @@ class BeamResult:
 
     Attributes:
         section (RectBeamSection): The section analysed
-        xu (float): Depth of the neutral axis
-        ecmax (float): Strain at the compression edge
+        strain (StrainProfile): Distribution of strain over the depth of the section
         concrete (tuple): A ``ConcreteResult`` for each part of the concrete, one for a rectangular section, and the web
             and the flange for a flanged section
         steel (tuple): A ``LayerResult`` for each layer of bars, in the same order as ``section.long_steel.layers``
     """
 
     section: "RectBeamSection" = field(repr=False)
-    xu: float
-    ecmax: float
+    strain: StrainProfile
     concrete: Tuple[ConcreteResult, ...]
     steel: Tuple[LayerResult, ...]
+
+    @property
+    def xu(self) -> float:
+        """Depth of the neutral axis"""
+        return self.strain.xu
+
+    @property
+    def ecmax(self) -> float:
+        """Strain at the compression edge"""
+        return self.strain.ecmax
 
     @property
     def k(self) -> float:
@@ -145,15 +154,25 @@ class ColumnResult:
 
     Attributes:
         section (RectColumnSection): The section analysed
-        xu (float): Depth of the neutral axis, which can be more than the depth of the section
+        strain (StrainProfile): Distribution of strain over the depth of the section
         concrete (tuple): A ``ConcreteResult`` for each part of the concrete
         steel (tuple): A ``LayerResult`` for each layer of bars, in the same order as ``section.long_steel.layers``
     """
 
     section: "RectColumnSection" = field(repr=False)
-    xu: float
+    strain: StrainProfile
     concrete: Tuple[ConcreteResult, ...]
     steel: Tuple[LayerResult, ...]
+
+    @property
+    def xu(self) -> float:
+        """Depth of the neutral axis, which can be more than the depth of the section"""
+        return self.strain.xu
+
+    @property
+    def ecmax(self) -> float:
+        """Strain at the compression edge"""
+        return self.strain.ecmax
 
     @property
     def k(self) -> float:
@@ -193,39 +212,30 @@ def total(parts: Sequence[ConcreteResult] | Sequence[LayerResult]) -> Tuple[floa
 
 
 def concrete_force(
-    label: str,
-    b: float,
-    D: float,
-    z1: float,
-    z2: float,
-    k: float,
-    csb: LSMStressBlock,
-    conc: Concrete,
-    ecmax: float,
+    label: str, b: float, x1: float, x2: float, strain: StrainProfile, csb: LSMStressBlock, conc: Concrete
 ) -> ConcreteResult:
     """Force and moment in a rectangular part of the concrete
 
     Args:
         label (str): Name of the part
         b (float): Breadth of the part
-        D (float): Depth of the section
-        z1 (float): Distance of the near edge of the part from the neutral axis, as a fraction of D
-        z2 (float): Distance of the far edge of the part from the neutral axis, as a fraction of D
-        k (float): Depth of the neutral axis, as a fraction of D
+        x1 (float): Distance of the near edge of the part from the neutral axis
+        x2 (float): Distance of the far edge of the part from the neutral axis
+        strain (StrainProfile): Distribution of strain over the depth of the section
         csb (LSMStressBlock): Concrete stress block
         conc (Concrete): Concrete
-        ecmax (float): Strain at the compression edge when the neutral axis is within the section
     """
     fd = conc.fd
+    C, M = csb.force_moment(x1, x2, strain)
     return ConcreteResult(
         label=label,
         b=b,
-        ec_min=csb.ec(z1, k, ecmax) * csb.ecy,
-        ec_max=csb.ec(z2, k, ecmax) * csb.ecy,
-        fc_min=csb.fc(z1, k, ecmax) * fd,
-        fc_max=csb.fc(z2, k, ecmax) * fd,
-        F=csb.C(z1, z2, k, ecmax) * fd * b * D,
-        M=csb.M(z1, z2, k, ecmax) * fd * b * D**2,
+        ec_min=strain.at(x1),
+        ec_max=strain.at(x2),
+        fc_min=csb.stress_at(x1, strain) * fd,
+        fc_max=csb.stress_at(x2, strain) * fd,
+        F=C * fd * b,
+        M=M * fd * b,
     )
 
 

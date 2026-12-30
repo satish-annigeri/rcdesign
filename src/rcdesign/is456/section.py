@@ -18,7 +18,7 @@ from rcdesign.is456.analysis import (
     shear_capacity,
     total,
 )
-from rcdesign.is456.constants import ecu
+from rcdesign.is456.strain import StrainProfile
 from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.rebar import (
@@ -80,35 +80,39 @@ class RectBeamSection:
         """Stress type of each layer of longitudinal steel, in the same order as ``long_steel.layers``"""
         return self.long_steel.get_stress_type(xu)
 
-    def C(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
+    def C(self, xu: float, ecmax: Optional[float] = None) -> Tuple[float, float]:
         Fc, Mc, _, _ = self.F_M(xu, ecmax)
         return Fc, Mc
 
-    def T(self, xu: float, ecmax: float) -> Tuple[float, float]:
+    def T(self, xu: float, ecmax: Optional[float] = None) -> Tuple[float, float]:
         _, _, Ft, Mt = self.F_M(xu, ecmax)
         return Ft, Mt
 
-    def C_T(self, xu: float, ecmax: float = ecu) -> float:
+    def C_T(self, xu: float, ecmax: Optional[float] = None) -> float:
         C, _, T, _ = self.F_M(xu, ecmax)
         return C - T
 
-    def F_M(self, xu: float, ecmax: float = ecu) -> Tuple[float, float, float, float]:
+    def F_M(self, xu: float, ecmax: Optional[float] = None) -> Tuple[float, float, float, float]:
         """Compression force and its moment, and tension force and its moment, all positive. Moments are about the
         neutral axis"""
-        steel = self._steel(xu, ecmax)
-        Fc, Mc = total(self._concrete(xu, ecmax))
+        strain = self.strain_profile(xu, ecmax)
+        steel = self._steel(strain)
+        Fc, Mc = total(self._concrete(strain))
         Fsc, Msc = total([r for r in steel if r.x > 0])
         Fst, Mst = total([r for r in steel if r.x < 0])
         return Fc + Fsc, Mc + Msc, -Fst, Mst
 
-    def _concrete(self, xu: float, ecmax: float) -> Tuple[ConcreteResult, ...]:
-        """Forces in the parts of the concrete"""
-        k = xu / self.D
-        return (concrete_force("Concrete", self.b, self.D, 0, k, k, self.csb, self.conc, ecmax),)
+    def strain_profile(self, xu: float, ecmax: Optional[float] = None) -> StrainProfile:
+        """Distribution of strain over the depth of the section"""
+        return self.csb.strain_profile(xu, self.D, ecmax)
 
-    def _steel(self, xu: float, ecmax: float) -> Tuple[LayerResult, ...]:
+    def _concrete(self, strain: StrainProfile) -> Tuple[ConcreteResult, ...]:
+        """Forces in the parts of the concrete"""
+        return (concrete_force("Concrete", self.b, 0, strain.xu, strain, self.csb, self.conc),)
+
+    def _steel(self, strain: StrainProfile) -> Tuple[LayerResult, ...]:
         """Forces in the layers of longitudinal steel"""
-        return tuple(layer_force(L, xu, L.es(xu, ecmax), self.csb, self.conc) for L in self.long_steel.layers)
+        return tuple(layer_force(L, strain, self.csb, self.conc) for L in self.long_steel.layers)
 
     def _shear(self, xu: float) -> ShearResult:
         return shear_capacity(self.b, self.eff_d(xu), self.long_steel.Ast(xu), self.conc, self.shear_steel)
@@ -116,7 +120,7 @@ class RectBeamSection:
     def _format(self, result: BeamResult) -> str:
         return report.rect_beam_report(result)
 
-    def xu(self, ecmax: float = ecu) -> Union[float, Any]:
+    def xu(self, ecmax: Optional[float] = None) -> Union[float, Any]:
         dc_max = 10
 
         x1, x2 = rootsearch(self.C_T, dc_max, self.D, 10, ecmax)
@@ -124,7 +128,7 @@ class RectBeamSection:
         # x = brentq(self.C_T, x1, x2, args=(ecmax,))
         return x
 
-    def Mu(self, xu: float, ecmax: float = ecu) -> float:
+    def Mu(self, xu: float, ecmax: Optional[float] = None) -> float:
         # Assuming area of tension steel to be such as to produce a tension force equal to C
         return self.analyse(ecmax, xu).Mu
 
@@ -132,9 +136,7 @@ class RectBeamSection:
         return self.conc.tauc(self.pt(xu))
 
     def __repr__(self) -> str:
-        ecmax = self.csb.ecu
-        xu = self.xu(ecmax)
-        return self.report(xu, ecmax)
+        return self.analyse().report()
 
     def has_compr_steel(self, xu: float) -> bool:
         for L in self.long_steel.layers:
@@ -142,7 +144,7 @@ class RectBeamSection:
                 return True
         return False
 
-    def report(self, xu: float, ecmax: float = ecu) -> str:
+    def report(self, xu: float, ecmax: Optional[float] = None) -> str:
         """Report of the analysis for the given depth of the neutral axis. It is the same as
         ``analyse(ecmax, xu).report()``"""
         return self.analyse(ecmax, xu).report()
@@ -160,21 +162,22 @@ class RectBeamSection:
         shear = self._shear(xu)
         return shear.Vuc, shear.Vus
 
-    def analyse(self, ecmax: float = ecu, xu: Optional[float] = None) -> BeamResult:
+    def analyse(self, ecmax: Optional[float] = None, xu: Optional[float] = None) -> BeamResult:
         """Analyse the section.
 
         The result can be unpacked, as in ``xu, Mu = sec.analyse()``. It also has the strain, stress, force and moment
         in the concrete and in each layer of bars, and the shear capacity.
 
         Args:
-            ecmax (float): Strain at the compression edge (default: ecu)
+            ecmax (float): Strain at the compression edge (default: ``ecu`` of the stress block ``csb``)
             xu (float): Depth of the neutral axis. If it is not given, it is found from equilibrium
         Returns:
             BeamResult: Result of the analysis
         """
         if xu is None:
             xu = self.xu(ecmax)
-        return BeamResult(self, xu, ecmax, self._concrete(xu, ecmax), self._steel(xu, ecmax))
+        strain = self.strain_profile(xu, ecmax)
+        return BeamResult(self, strain, self._concrete(strain), self._steel(strain))
 
     def design_singly(self, bar_dia: float, Mu: float) -> Tuple[float, float]:
         beam = LSMBeam()
@@ -196,7 +199,7 @@ class RectBeamSection:
             ast2 = Mu2 / (fd * (d - dc))
             ast = ast1 + ast2
             xu = beam.xumax_d(fy) * d
-            esc = self.csb.ecu / xu * (xu - dc)
+            esc = self.strain_profile(xu).at(xu - dc)
             fsc = bottom_layer.rebar.fs(esc)
             fcc = self.csb._fc_(esc) * self.conc.fd
             asc = ast2 * fd / (fsc - fcc)
@@ -231,29 +234,28 @@ class FlangedBeamSection(RectBeamSection):
         object.__setattr__(self, "bf", bf)
         object.__setattr__(self, "Df", Df)
 
-    def _concrete(self, xu: float, ecmax: float) -> Tuple[ConcreteResult, ...]:
+    def _concrete(self, strain: StrainProfile) -> Tuple[ConcreteResult, ...]:
         """Forces in the web, over the full depth of the neutral axis, and in the flange outside the web"""
-        k = xu / self.D
-        z1 = (xu - min(xu, self.Df)) / self.D
+        xu = strain.xu
         return (
-            concrete_force("Web", self.bw, self.D, 0, k, k, self.csb, self.conc, ecmax),
-            concrete_force("Flange", self.bf - self.bw, self.D, z1, k, k, self.csb, self.conc, ecmax),
+            concrete_force("Web", self.bw, 0, xu, strain, self.csb, self.conc),
+            concrete_force("Flange", self.bf - self.bw, xu - min(xu, self.Df), xu, strain, self.csb, self.conc),
         )
 
     def _format(self, result: BeamResult) -> str:
         return report.flanged_beam_report(result)
 
-    def Cw(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
+    def Cw(self, xu: float, ecmax: Optional[float] = None) -> Tuple[float, float]:
         """Compression force and moment due to concrete of web"""
-        web, _ = self._concrete(xu, ecmax)
+        web, _ = self._concrete(self.strain_profile(xu, ecmax))
         return web.F, web.M
 
-    def Cf(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
+    def Cf(self, xu: float, ecmax: Optional[float] = None) -> Tuple[float, float]:
         """Compression force and moment due to concrete of the flange outside the web"""
-        _, flange = self._concrete(xu, ecmax)
+        _, flange = self._concrete(self.strain_profile(xu, ecmax))
         return flange.F, flange.M
 
-    def C_M(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
+    def C_M(self, xu: float, ecmax: Optional[float] = None) -> Tuple[float, float]:
         """Compression force and moment due to concrete and compression reinforcement bars, the same as ``C()``"""
         return self.C(xu, ecmax)
 
@@ -286,6 +288,11 @@ class RectColumnSection:
     def k(self, xu: float) -> float:
         return xu / self.D
 
+    def strain_profile(self, xu: float) -> StrainProfile:
+        """Distribution of strain over the depth of the section at the limit state of collapse, for the ultimate strain
+        ``ecu`` of the stress block ``csb``"""
+        return self.csb.strain_profile(xu, self.D)
+
     def analyse(self, xu: float) -> ColumnResult:
         """Analyse the section for the given depth of the neutral axis.
 
@@ -297,13 +304,10 @@ class RectColumnSection:
         Returns:
             ColumnResult: Result of the analysis
         """
-        k = self.k(xu)
-        concrete = concrete_force("Concrete", self.b, self.D, max(0.0, k - 1), k, k, self.csb, self.conc, ecu)
-        steel = tuple(
-            layer_force(L, xu, self.csb.ec(L.x(xu) / self.D, k) * self.csb.ecy, self.csb, self.conc)
-            for L in self.long_steel.layers
-        )
-        return ColumnResult(self, xu, (concrete,), steel)
+        strain = self.strain_profile(xu)
+        concrete = concrete_force("Concrete", self.b, max(0.0, xu - self.D), xu, strain, self.csb, self.conc)
+        steel = tuple(layer_force(L, strain, self.csb, self.conc) for L in self.long_steel.layers)
+        return ColumnResult(self, strain, (concrete,), steel)
 
     def _format(self, result: ColumnResult) -> str:
         return report.rect_column_report(result)

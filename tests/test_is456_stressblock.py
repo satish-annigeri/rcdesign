@@ -55,7 +55,7 @@ class TestLSMStressBlock:
         k = 1.5
         assert sb.ec(k - 3 / 7, k) == 1
         assert sb.ec(k - 3 / 7, k) == 1
-        assert sb.ec(k - 1, k) == (k - 1) / (k - 3 / 7)
+        assert isclose(sb.ec(k - 1, k), (k - 1) / (k - 3 / 7))
         assert isclose(sb.ec(k, k), k / (k - 3 / 7))
         assert sb.ec(0, 0) == 0.0
 
@@ -74,7 +74,7 @@ class TestLSMStressBlock:
         k = 1.5  # NA outside the section
         z = k - 1
         ec = z / (k - 3 / 7)
-        assert sb.fc(z, k) == 2 * ec - ec**2
+        assert isclose(sb.fc(z, k), 2 * ec - ec**2)
         z = k
         ec = z / (k - 3 / 7)
         assert sb.fc(k, k) == 2 * ec - ec**2 if ec < 1 else 1

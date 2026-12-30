@@ -20,6 +20,8 @@ The attributes of a class to represent concrete stress block for limit state met
 2. ``ecy``: Yield strain :math:`\epsilon_{cy}=0.002`, and
 3. ``ecu``: Ultimate strain :math:`\epsilon_{cu}=0.0035`
 
+A section uses the values of its own stress block. For example, sections with ``LSMStressBlock(ecu=0.003)`` have a strain of 0.003 at the compression edge at failure. The distribution of strain over the depth of a section is described in :ref:`strain-profile`.
+
 Similarly, a class to repesent the stress block for working stress method of design could be implemented later.
 
 Materials, reinforcement and sections cannot be changed after they are created. See :ref:`changing-inputs`.
