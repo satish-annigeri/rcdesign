@@ -26,6 +26,8 @@ Es: float = 2e5
 #: property of the steel, and equals ``ecy`` only by coincidence
 es_inel: float = 0.002
 
+# fdc, and k1 which depends on it, use 2/3 on purpose. They are 0.5% lower than values based on fck_factor (0.67), which
+# Concrete.fd and LSMBeam use. Nothing else in the package uses fdc or k1
 fdc: Fraction = Fraction(2, 3) / gamma_c
 fds: Fraction = 1 / gamma_s
 _A1: Fraction = Fraction(2, 3) * Fraction(4, 7)
