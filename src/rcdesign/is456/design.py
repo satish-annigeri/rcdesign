@@ -1,8 +1,13 @@
 from math import sqrt
-from typing import List
+from typing import List, Sequence, Tuple
 from dataclasses import dataclass
 
+from rcdesign.brent import brent
 from rcdesign.is456 import constants as const
+from rcdesign.is456.analysis import concrete_forces, total
+from rcdesign.is456.concrete import Concrete
+from rcdesign.is456.shape import Strip
+from rcdesign.is456.stressblock import LSMStressBlock
 
 # Stress block with the extreme strain at ecu, as fractions of xu
 _AREA = float(const._A)  # Area, 17 / 21
@@ -45,3 +50,37 @@ class LSMBeam:
     def hor_spacing(b: float, cl_cov: float, bars: List[int]) -> float:
         n = len(bars)
         return (b - (2 * cl_cov) - sum(bars)) / (n - 1)
+
+
+def concrete_capacity(
+    strips: Sequence[Strip], xu: float, d: float, D: float, csb: LSMStressBlock, conc: Concrete
+) -> Tuple[float, float]:
+    """Compression force in the concrete of a section of any shape, and its moment about the tension steel. The stress block
+    is integrated over each strip, instead of using the approximate formulas for flanged sections in IS 456 Annex G
+
+    Args:
+        strips (Sequence[Strip]): Strips that make up the section
+        xu (float): Depth of the neutral axis
+        d (float): Effective depth
+        D (float): Overall depth
+        csb (LSMStressBlock): Concrete stress block
+        conc (Concrete): Concrete
+    """
+    C, M = total(concrete_forces(strips, csb.strain_profile(xu, D), csb, conc))
+    return C, M + C * (d - xu)
+
+
+def reqd_xu(
+    strips: Sequence[Strip], Mu: float, xumax: float, d: float, D: float, csb: LSMStressBlock, conc: Concrete
+) -> float:
+    """Depth of the neutral axis at which the concrete resists the moment ``Mu``. It must be from zero to the moment
+    resisted when the neutral axis is at the limiting depth ``xumax``. The other arguments are those of
+    :func:`concrete_capacity`"""
+    Mulim = concrete_capacity(strips, xumax, d, D, csb, conc)[1]
+    if not 0 <= Mu <= Mulim:
+        raise ValueError(f"Mu = {Mu} must be from 0 to the limiting moment, {Mulim}")
+
+    def excess(xu: float) -> float:
+        return (concrete_capacity(strips, xu, d, D, csb, conc)[1] - Mu) / Mulim
+
+    return brent(excess, 0.0, xumax, abs_tol=1e-12, maxiter=100)

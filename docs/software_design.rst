@@ -140,5 +140,7 @@ Following funcationality has been implemented for the different classes:
     * Position of the neutral axis :math:`x_u`, calculated iteratively to satisfy equilibrium,
     * Shear force capacity of a section for a given shear reinforcement in the form of vertical or inclined stirrups,
     * Spacing of vertical or inclined stirrups for a given design shear force
+    * Areas of tension and compression reinforcement required for a given bending moment, using ``design_singly()``. For flanged sections, the stress block is integrated over the web and the flange. The approximate formulas in IS 456 Annex G are not used
+
 7. **RectColumnSection**: Calculation of:
     * Total axial compression force and bending moment about the neutral axis for a given position of the neutral axis.
