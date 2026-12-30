@@ -24,13 +24,14 @@ from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.is456.concrete import Concrete
 from rcdesign.is456.rebar import (
     LayerResult,
+    Rebar,
     RebarGroup,
     ShearRebarGroup,
     LateralTie,
     StressType,
     layer_force,
 )
-from rcdesign.is456.design import LSMBeam
+from rcdesign.is456.design import LSMBeam, concrete_capacity, reqd_xu
 from rcdesign.utils import rootsearch
 
 
@@ -191,31 +192,49 @@ class BeamSection(ABC):
         return BeamResult(self, strain, self._concrete(strain), self._steel(strain))
 
     def design_singly(self, bar_dia: float, Mu: float) -> Tuple[float, float]:
-        beam = LSMBeam()
-        fck = self.conc.fck
-        bottom_layer = self.long_steel.layers[-1]
-        beam.gamma_mc = self.conc.gamma_m
-        beam.gamma_ms = bottom_layer.rebar.gamma_m
-        fy = bottom_layer.rebar.fy
-        fd = bottom_layer.rebar.fd
+        """Areas of tension and compression reinforcement required to resist a bending moment.
+
+        Compression reinforcement is required only if ``Mu`` is more than the limiting moment of the section, for which the
+        concrete in all parts of the section is considered. Both are assumed to be one layer of bars at the clear cover, of
+        the same steel as the last layer of ``long_steel``. The areas of the bars in ``long_steel`` have no effect.
+
+        Args:
+            bar_dia (float): Diameter of the bars, from which the effective depth is calculated
+            Mu (float): Bending moment to be resisted
+        Returns:
+            tuple: Area of tension reinforcement, and area of compression reinforcement, which is zero if not required
+        """
+        rebar = self.long_steel.layers[-1].rebar
+        fd = rebar.fd
         d = self.D - self.clear_cover - bar_dia / 2
         dc = self.clear_cover + bar_dia / 2
-        Mulim = beam.Mulim_const(fy) * fck * self.b * d**2
+        xumax = self._xumax(rebar, d)
+        Mulim = self._Mulim(rebar, d)
         if Mu < Mulim:
-            ast = beam.reqd_Ast(fck, fy, self.b, d, Mu)
-            asc = 0.0
-        else:
-            ast1 = beam.reqd_Ast(fck, fy, self.b, d, Mulim)
-            Mu2 = Mu - Mulim
-            ast2 = Mu2 / (fd * (d - dc))
-            ast = ast1 + ast2
-            xu = beam.xumax_d(fy) * d
-            esc = self.strain_profile(xu).at(xu - dc)
-            fsc = bottom_layer.rebar.fs(esc)
-            fcc = self.csb._fc_(esc) * self.conc.fd
-            asc = ast2 * fd / (fsc - fcc)
-            print("---", xu, d, esc, fsc, fcc, ast1, ast2, ast, asc)
-        return ast, asc
+            return self._reqd_Ast(rebar, d, Mu), 0.0
+        ast2 = (Mu - Mulim) / (fd * (d - dc))
+        ast = self._reqd_Ast(rebar, d, Mulim) + ast2
+        esc = self.strain_profile(xumax).at(xumax - dc)
+        fsc = rebar.fs(esc)
+        fcc = self.csb._fc_(esc) * self.conc.fd
+        return ast, ast2 * fd / (fsc - fcc)
+
+    # Design of the concrete and the tension steel that balances it, for any shape
+    def _xumax(self, rebar: Rebar, d: float) -> float:
+        """Limiting depth of the neutral axis"""
+        beam = LSMBeam()
+        beam.ecu = self.csb.ecu
+        beam.gamma_ms = rebar.gamma_m
+        return beam.xumax_d(rebar.fy) * d
+
+    def _Mulim(self, rebar: Rebar, d: float) -> float:
+        """Limiting moment without compression steel"""
+        return concrete_capacity(self.strips, self._xumax(rebar, d), d, self.D, self.csb, self.conc)[1]
+
+    def _reqd_Ast(self, rebar: Rebar, d: float, Mu: float) -> float:
+        """Tension steel required for a moment not more than the limiting moment"""
+        xu = reqd_xu(self.strips, Mu, self._xumax(rebar, d), d, self.D, self.csb, self.conc)
+        return concrete_capacity(self.strips, xu, d, self.D, self.csb, self.conc)[0] / rebar.fd
 
 
 @dataclass(frozen=True, repr=False)
@@ -247,6 +266,22 @@ class RectBeamSection(BeamSection):
 
     def _format(self, result: BeamResult) -> str:
         return report.rect_beam_report(result)
+
+    # Formulas for a rectangular section and the stress block in IS 456
+    def _lsm_beam(self, rebar: Rebar) -> LSMBeam:
+        beam = LSMBeam()
+        beam.gamma_mc = self.conc.gamma_m
+        beam.gamma_ms = rebar.gamma_m
+        return beam
+
+    def _xumax(self, rebar: Rebar, d: float) -> float:
+        return self._lsm_beam(rebar).xumax_d(rebar.fy) * d
+
+    def _Mulim(self, rebar: Rebar, d: float) -> float:
+        return self._lsm_beam(rebar).Mulim_const(rebar.fy) * self.conc.fck * self.b * d**2
+
+    def _reqd_Ast(self, rebar: Rebar, d: float, Mu: float) -> float:
+        return self._lsm_beam(rebar).reqd_Ast(self.conc.fck, rebar.fy, self.b, d, Mu)
 
 
 @dataclass(frozen=True, repr=False)
