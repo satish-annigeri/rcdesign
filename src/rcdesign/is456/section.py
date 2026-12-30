@@ -3,12 +3,12 @@
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, ClassVar, List, Optional, Tuple, Union
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # from scipy.optimize import brentq  # type: ignore
 from rcdesign.brent import brent
 
-from rcdesign.is456 import report, shape
+from rcdesign.is456 import constants as const, report, shape
 from rcdesign.is456.analysis import (
     BeamResult,
     ColumnResult,
@@ -133,12 +133,27 @@ class BeamSection(ABC):
         return shear_capacity(self.b, self.eff_d(xu), self.long_steel.Ast(xu), self.conc, self.shear_steel)
 
     def xu(self, ecmax: Optional[float] = None) -> Union[float, Any]:
-        dc_max = 10
+        """Depth of the neutral axis at which compression and tension balance
 
-        x1, x2 = rootsearch(self.C_T, dc_max, self.D, 10, ecmax)
-        x = brent(self.C_T, x1, x2, ecmax)
-        # x = brentq(self.C_T, x1, x2, args=(ecmax,))
-        return x
+        Args:
+            ecmax (float): Strain at the compression edge (default: ``ecu`` of the stress block ``csb``)
+        Raises:
+            ValueError: If there is no such depth, for example if the section has no tension reinforcement
+        """
+        dc_max = 10
+        x1: Optional[float]
+        x2: Optional[float]
+
+        if self.C_T(dc_max, ecmax) > 0:  # The neutral axis is at a smaller depth
+            # Not from zero, where the section is unstressed and the forces balance without being the solution
+            x1, x2 = 1e-6, dc_max
+            if self.C_T(x1, ecmax) > 0:
+                x1 = x2 = None
+        else:
+            x1, x2 = rootsearch(self.C_T, dc_max, self.D, 10, ecmax)
+        if x1 is None or x2 is None:
+            raise ValueError("Compression and tension do not balance for any depth of the neutral axis within the section")
+        return brent(self.C_T, x1, x2, ecmax, maxiter=100)
 
     def Mu(self, xu: float, ecmax: Optional[float] = None) -> float:
         # Assuming area of tension steel to be such as to produce a tension force equal to C
@@ -198,6 +213,9 @@ class BeamSection(ABC):
         concrete in all parts of the section is considered. Both are assumed to be one layer of bars at the clear cover, of
         the same steel as the last layer of ``long_steel``. The areas of the bars in ``long_steel`` have no effect.
 
+        Design is always for a strain of 0.0035 at the compression edge, even if ``ecu`` of the stress block is less. A
+        smaller strain is only for analysis.
+
         Args:
             bar_dia (float): Diameter of the bars, from which the effective depth is calculated
             Mu (float): Bending moment to be resisted
@@ -214,27 +232,32 @@ class BeamSection(ABC):
             return self._reqd_Ast(rebar, d, Mu), 0.0
         ast2 = (Mu - Mulim) / (fd * (d - dc))
         ast = self._reqd_Ast(rebar, d, Mulim) + ast2
-        esc = self.strain_profile(xumax).at(xumax - dc)
+        csb = self._design_csb
+        esc = csb.strain_profile(xumax, self.D).at(xumax - dc)
         fsc = rebar.fs(esc)
-        fcc = self.csb._fc_(esc) * self.conc.fd
+        fcc = csb._fc_(esc) * self.conc.fd
         return ast, ast2 * fd / (fsc - fcc)
+
+    @property
+    def _design_csb(self) -> LSMStressBlock:
+        """Stress block for design, the same as ``csb`` but with the ultimate strain in IS 456"""
+        return replace(self.csb, ecu=const.ecu)
 
     # Design of the concrete and the tension steel that balances it, for any shape
     def _xumax(self, rebar: Rebar, d: float) -> float:
         """Limiting depth of the neutral axis"""
         beam = LSMBeam()
-        beam.ecu = self.csb.ecu
         beam.gamma_ms = rebar.gamma_m
         return beam.xumax_d(rebar.fy) * d
 
     def _Mulim(self, rebar: Rebar, d: float) -> float:
         """Limiting moment without compression steel"""
-        return concrete_capacity(self.strips, self._xumax(rebar, d), d, self.D, self.csb, self.conc)[1]
+        return concrete_capacity(self.strips, self._xumax(rebar, d), d, self.D, self._design_csb, self.conc)[1]
 
     def _reqd_Ast(self, rebar: Rebar, d: float, Mu: float) -> float:
         """Tension steel required for a moment not more than the limiting moment"""
-        xu = reqd_xu(self.strips, Mu, self._xumax(rebar, d), d, self.D, self.csb, self.conc)
-        return concrete_capacity(self.strips, xu, d, self.D, self.csb, self.conc)[0] / rebar.fd
+        xu = reqd_xu(self.strips, Mu, self._xumax(rebar, d), d, self.D, self._design_csb, self.conc)
+        return concrete_capacity(self.strips, xu, d, self.D, self._design_csb, self.conc)[0] / rebar.fd
 
 
 @dataclass(frozen=True, repr=False)
@@ -273,9 +296,6 @@ class RectBeamSection(BeamSection):
         beam.gamma_mc = self.conc.gamma_m
         beam.gamma_ms = rebar.gamma_m
         return beam
-
-    def _xumax(self, rebar: Rebar, d: float) -> float:
-        return self._lsm_beam(rebar).xumax_d(rebar.fy) * d
 
     def _Mulim(self, rebar: Rebar, d: float) -> float:
         return self._lsm_beam(rebar).Mulim_const(rebar.fy) * self.conc.fck * self.b * d**2
