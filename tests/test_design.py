@@ -144,8 +144,10 @@ class TestFlangedDesign:
     @pytest.mark.parametrize("ratio", [0.2, 0.5, 0.95, 1.0, 1.3])
     def test_other_materials_and_flanges(self, fy, Df, gammas, ratio):
         sec = self.section(fy, Df=Df, gamma_c=gammas[0], gamma_s=gammas[1])
-        Mu = ratio * sec._Mulim(sec.long_steel.layers[-1].rebar, self.d)
-        Ast, Asc = sec.design_singly(self.DIA, Mu)
+        rebar = sec.long_steel.layers[-1].rebar
+        Mu = ratio * sec._Mulim(rebar, self.d)
+        # Strength alone, since Fe 250 with a thick flange requires more than the maximum area
+        Ast, Asc = sec._reqd_steel(rebar, self.d, self.D - self.d, Mu)
         assert (Asc > 0) == (ratio > 1)
         assert analysed(sec, self.DIA, Ast, Asc).Mu == pytest.approx(Mu, rel=1e-6)
 
@@ -171,12 +173,67 @@ class TestFlangedDesign:
         assert t.design_singly(self.DIA, Mu) == pytest.approx(r.design_singly(self.DIA, Mu), rel=1e-9)
 
     def test_negative_moment_is_an_error(self):
-        with pytest.raises(ValueError, match="limiting moment"):
+        with pytest.raises(ValueError, match="negative"):
             self.section().design_singly(self.DIA, -1e6)
 
     def test_nothing_is_printed(self, capsys):
         self.section().design_singly(self.DIA, 650e6)
         assert capsys.readouterr().out == ""
+
+
+class TestSteelLimits:
+    """Limits on the areas of steel in beams, IS 456, 26.5.1"""
+
+    DIA, B, D, d = 20, 300, 475, 440
+
+    @staticmethod
+    def sections(fy=415, fck=25):
+        """A rectangular section, and a flanged one with a web of the same size"""
+        t = TestFlangedDesign().section(fy, fck)
+        return RectBeamSection(t.b, t.D, t.csb, t.conc, t.long_steel, t.shear_steel, t.clear_cover), t
+
+    @pytest.mark.parametrize("fy", [250, 415, 500])
+    @pytest.mark.parametrize("Mu", [0, 1e6, 20e6])
+    def test_minimum_tension_steel(self, fy, Mu):
+        for sec in self.sections(fy):
+            Ast, Asc = sec.design_singly(self.DIA, Mu)
+            assert Ast == pytest.approx(0.85 * self.B * self.d / fy)  # breadth of the web, also with a flange
+            assert Asc == 0
+            assert analysed(sec, self.DIA, Ast, Asc).Mu > Mu
+
+    def test_no_jump_at_the_minimum(self):
+        Ast_min = 0.85 * self.B * self.d / 415
+        for sec in self.sections():
+            Mu = analysed(sec, self.DIA, Ast_min, 0).Mu
+            assert sec.design_singly(self.DIA, 0.99 * Mu)[0] == pytest.approx(Ast_min)
+            assert sec.design_singly(self.DIA, Mu)[0] == pytest.approx(Ast_min, rel=1e-6)
+            assert sec.design_singly(self.DIA, 1.01 * Mu)[0] > 1.005 * Ast_min
+
+    @pytest.mark.parametrize("which, fy, fck, name", [(0, 415, 25, "tension"), (1, 415, 25, "tension"), (0, 500, 15, "compression")])
+    def test_maximum_steel(self, which, fy, fck, name):
+        """The largest moment for which the area is allowed, and one a little more"""
+        area_max = 0.04 * self.B * self.D
+        sec = self.sections(fy, fck)[which]
+        if name == "compression":  # bars near the neutral axis have a low stress, so more area is required
+            sec = replace(sec, clear_cover=65)
+        i = 0 if name == "tension" else 1
+        rebar = sec.long_steel.layers[-1].rebar
+        dc = sec.clear_cover + self.DIA / 2
+
+        def area(Mu):
+            return sec._reqd_steel(rebar, self.D - dc, dc, Mu)[i]
+
+        # The areas vary linearly with the moment beyond the limiting moment
+        M1, M2 = 1.1 * sec._Mulim(rebar, self.D - dc), 1.2 * sec._Mulim(rebar, self.D - dc)
+        Mu = M1 + (area_max - area(M1)) * (M2 - M1) / (area(M2) - area(M1))
+        assert sec.design_singly(self.DIA, Mu * (1 - 1e-6))[i] == pytest.approx(area_max, rel=1e-4)
+        with pytest.raises(ValueError, match=f"{name} reinforcement .* 5700 mm.* larger section"):
+            sec.design_singly(self.DIA, Mu * (1 + 1e-6))
+
+    def test_negative_moment_is_an_error(self):
+        for sec in self.sections():
+            with pytest.raises(ValueError, match="negative"):
+                sec.design_singly(self.DIA, -1e6)
 
 
 class TestDesignStrain:

@@ -32,6 +32,7 @@ from rcdesign.is456.rebar import (
     layer_force,
 )
 from rcdesign.is456.design import LSMBeam, concrete_capacity, reqd_xu
+from rcdesign.is456.detailing import Beam
 from rcdesign.utils import rootsearch
 
 
@@ -216,16 +217,38 @@ class BeamSection(ABC):
         Design is always for a strain of 0.0035 at the compression edge, even if ``ecu`` of the stress block is less. A
         smaller strain is only for analysis.
 
+        The areas are within the limits in IS 456, 26.5.1. If the moment requires less tension reinforcement than the
+        minimum, the minimum is returned. The limits are for the breadth of the web if the section is flanged.
+
         Args:
             bar_dia (float): Diameter of the bars, from which the effective depth is calculated
-            Mu (float): Bending moment to be resisted
+            Mu (float): Bending moment to be resisted, not negative
         Returns:
             tuple: Area of tension reinforcement, and area of compression reinforcement, which is zero if not required
+        Raises:
+            ValueError: If the moment is negative, or requires more tension or compression reinforcement than the maximum,
+                so that a larger section is necessary
         """
+        if Mu < 0:
+            raise ValueError(f"Bending moment {Mu} is negative. It must be zero or more")
         rebar = self.long_steel.layers[-1].rebar
-        fd = rebar.fd
         d = self.D - self.clear_cover - bar_dia / 2
-        dc = self.clear_cover + bar_dia / 2
+        Ast, Asc = self._reqd_steel(rebar, d, self.clear_cover + bar_dia / 2, Mu)
+        limits = Beam()
+        for name, area, area_max in (
+            ("tension", Ast, limits.Ast_max(self.b, self.D)),
+            ("compression", Asc, limits.Asc_max(self.b, self.D)),
+        ):
+            if area > area_max:
+                raise ValueError(
+                    f"Area of {name} reinforcement required, {area:.0f} mm^2, is more than the maximum of "
+                    f"{area_max:.0f} mm^2 in IS 456, 26.5.1. A larger section is necessary"
+                )
+        return max(Ast, limits.Ast_min(self.b, d, rebar.fy)), Asc
+
+    def _reqd_steel(self, rebar: Rebar, d: float, dc: float, Mu: float) -> Tuple[float, float]:
+        """Areas of tension and compression steel required for strength alone, without the limits on the areas"""
+        fd = rebar.fd
         xumax = self._xumax(rebar, d)
         Mulim = self._Mulim(rebar, d)
         if Mu < Mulim:
