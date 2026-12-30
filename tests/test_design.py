@@ -172,10 +172,6 @@ class TestFlangedDesign:
         r = RectBeamSection(t.b, t.D, t.csb, t.conc, t.long_steel, t.shear_steel, t.clear_cover)
         assert t.design_singly(self.DIA, Mu) == pytest.approx(r.design_singly(self.DIA, Mu), rel=1e-9)
 
-    def test_negative_moment_is_an_error(self):
-        with pytest.raises(ValueError, match="negative"):
-            self.section().design_singly(self.DIA, -1e6)
-
     def test_nothing_is_printed(self, capsys):
         self.section().design_singly(self.DIA, 650e6)
         assert capsys.readouterr().out == ""
@@ -230,10 +226,12 @@ class TestSteelLimits:
         with pytest.raises(ValueError, match=f"{name} reinforcement .* 5700 mm.* larger section"):
             sec.design_singly(self.DIA, Mu * (1 + 1e-6))
 
-    def test_negative_moment_is_an_error(self):
+    def test_limits_for_hogging_moment(self):
+        """The limits are for the breadth of the web, whichever edge the flange is at"""
         for sec in self.sections():
-            with pytest.raises(ValueError, match="negative"):
-                sec.design_singly(self.DIA, -1e6)
+            assert sec.design_singly(self.DIA, -1e6)[0] == pytest.approx(0.85 * self.B * self.d / 415)
+            with pytest.raises(ValueError, match="tension reinforcement .* larger section"):
+                sec.design_singly(self.DIA, -2000e6)
 
 
 class TestDesignStrain:

@@ -18,7 +18,7 @@ from rcdesign.is456.analysis import (
     concrete_forces,
     shear_capacity,
 )
-from rcdesign.is456.shape import Strip
+from rcdesign.is456.shape import Edge, FlangePosition, Strip
 from rcdesign.is456.strain import StrainProfile
 from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.is456.concrete import Concrete
@@ -31,7 +31,7 @@ from rcdesign.is456.rebar import (
     StressType,
     layer_force,
 )
-from rcdesign.is456.design import LSMBeam, concrete_capacity, reqd_xu
+from rcdesign.is456.design import BeamDesign, LSMBeam, concrete_capacity, reqd_xu
 from rcdesign.is456.detailing import Beam
 from rcdesign.utils import rootsearch
 
@@ -56,6 +56,10 @@ class BeamSection(ABC):
 
     A section cannot be changed after it is created. ``long_steel`` of the section is a copy of the group given, in which
     the position of each layer in this section is known. The group given does not change.
+
+    Analysis is for a sagging moment, with compression at the top and tension at the bottom. The distance of a layer of bars
+    is therefore from the top if it is positive, and from the bottom if it is negative. For a hogging moment, analyse the
+    section returned by :meth:`inverted`. ``design_singly()`` accepts moments of both signs.
 
     Attributes:
         b (float): Breadth that resists shear. It is the breadth of the web for a flanged section
@@ -88,6 +92,24 @@ class BeamSection(ABC):
 
     def __post_init__(self):
         object.__setattr__(self, "long_steel", self.long_steel.calc_xc(self.D))
+
+    @property
+    def _flange_in_compression(self) -> bool:
+        """Whether the section has a flange at the compression edge, for a sagging moment"""
+        return False
+
+    def _inverted_shape(self) -> "BeamSection":
+        """The section with only its concrete turned upside down"""
+        return self
+
+    def inverted(self) -> "BeamSection":
+        """The same section turned upside down, with the bars. Its analysis is that of this section for a hogging moment,
+        as in ``sec.inverted().analyse()``, in which depths are from the bottom of this section.
+
+        Raises:
+            ValueError: If the distance of a layer of bars from the edge is zero, since the edge is then not known
+        """
+        return replace(self._inverted_shape(), long_steel=self.long_steel.inverted())
 
     def calc_xc(self) -> None:
         """Does nothing, since the positions of the layers are known once the section is created. It is kept so that code
@@ -207,8 +229,16 @@ class BeamSection(ABC):
         strain = self.strain_profile(xu, ecmax)
         return BeamResult(self, strain, self._concrete(strain), self._steel(strain))
 
-    def design_singly(self, bar_dia: float, Mu: float) -> Tuple[float, float]:
+    def design_singly(self, bar_dia: float, Mu: float) -> BeamDesign:
         """Areas of tension and compression reinforcement required to resist a bending moment.
+
+        The sign of the moment decides which edge is in tension: the bottom for a sagging moment, which is positive, and the
+        top for a hogging moment, which is negative. If the section has a flange, its position then decides whether it is
+        designed as a flanged section, with the flange in compression, or as a rectangular section of the breadth of the
+        web, with the flange in tension. A flange at the tension edge has an effect only if it is so deep that the neutral
+        axis is within it.
+
+        The result can be unpacked, as in ``Ast, Asc = sec.design_singly(bar_dia, Mu)``. It also has the edge in tension.
 
         Compression reinforcement is required only if ``Mu`` is more than the limiting moment of the section, for which the
         concrete in all parts of the section is considered. Both are assumed to be one layer of bars at the clear cover, of
@@ -222,18 +252,19 @@ class BeamSection(ABC):
 
         Args:
             bar_dia (float): Diameter of the bars, from which the effective depth is calculated
-            Mu (float): Bending moment to be resisted, not negative
+            Mu (float): Bending moment to be resisted, positive if sagging and negative if hogging
         Returns:
-            tuple: Area of tension reinforcement, and area of compression reinforcement, which is zero if not required
+            BeamDesign: Areas of tension and compression reinforcement, the edge in tension, and whether the flange is in
+                compression
         Raises:
-            ValueError: If the moment is negative, or requires more tension or compression reinforcement than the maximum,
+            ValueError: If the moment requires more tension or compression reinforcement than the maximum,
                 so that a larger section is necessary
         """
-        if Mu < 0:
-            raise ValueError(f"Bending moment {Mu} is negative. It must be zero or more")
+        hogging = Mu < 0
+        sec = self._inverted_shape() if hogging else self  # The compression edge of sec is at the top
         rebar = self.long_steel.layers[-1].rebar
         d = self.D - self.clear_cover - bar_dia / 2
-        Ast, Asc = self._reqd_steel(rebar, d, self.clear_cover + bar_dia / 2, Mu)
+        Ast, Asc = sec._reqd_steel(rebar, d, self.clear_cover + bar_dia / 2, abs(Mu))
         limits = Beam()
         for name, area, area_max in (
             ("tension", Ast, limits.Ast_max(self.b, self.D)),
@@ -244,7 +275,12 @@ class BeamSection(ABC):
                     f"Area of {name} reinforcement required, {area:.0f} mm^2, is more than the maximum of "
                     f"{area_max:.0f} mm^2 in IS 456, 26.5.1. A larger section is necessary"
                 )
-        return max(Ast, limits.Ast_min(self.b, d, rebar.fy)), Asc
+        return BeamDesign(
+            Ast=max(Ast, limits.Ast_min(self.b, d, rebar.fy)),
+            Asc=Asc,
+            tension_edge=Edge.TOP if hogging else Edge.BOTTOM,
+            flanged=sec._flange_in_compression,
+        )
 
     def _reqd_steel(self, rebar: Rebar, d: float, dc: float, Mu: float) -> Tuple[float, float]:
         """Areas of tension and compression steel required for strength alone, without the limits on the areas"""
@@ -329,7 +365,10 @@ class RectBeamSection(BeamSection):
 
 @dataclass(frozen=True, repr=False)
 class FlangedBeamSection(BeamSection):
-    """Flanged beam section subjected to bending and shear, with the flange at the compression edge.
+    """Flanged beam section subjected to bending and shear, with the flange at the top or the bottom.
+
+    In analysis, compression is at the top, so a flange at the bottom is in tension. See :meth:`inverted` for a hogging
+    moment.
 
     Attributes:
         bw (float): Breadth of the web. It is also available as ``b``
@@ -341,6 +380,7 @@ class FlangedBeamSection(BeamSection):
         long_steel (RebarGroup): Longitudinal reinforcement
         shear_steel (ShearRebarGroup): Shear reinforcement
         clear_cover (float): Clear cover to the reinforcement
+        flange_position (FlangePosition): Edge that the flange is at, ``"top"`` (default) or ``"bottom"``
     """
 
     bw: float
@@ -352,6 +392,11 @@ class FlangedBeamSection(BeamSection):
     long_steel: RebarGroup
     shear_steel: ShearRebarGroup
     clear_cover: float
+    flange_position: FlangePosition = FlangePosition.TOP
+
+    def __post_init__(self):
+        super().__post_init__()
+        object.__setattr__(self, "flange_position", FlangePosition(self.flange_position))
 
     @property
     def b(self) -> float:
@@ -359,9 +404,16 @@ class FlangedBeamSection(BeamSection):
         return self.bw
 
     @property
+    def _flange_in_compression(self) -> bool:
+        return self.flange_position == FlangePosition.TOP
+
+    def _inverted_shape(self) -> "FlangedBeamSection":
+        return replace(self, flange_position=self.flange_position.opposite)
+
+    @property
     def strips(self) -> Tuple[Strip, ...]:
         """Shape of the concrete, the web and the flange outside the web"""
-        return shape.flanged(self.bw, self.D, self.bf, self.Df)
+        return shape.flanged(self.bw, self.D, self.bf, self.Df, self.flange_position)
 
     def _format(self, result: BeamResult) -> str:
         return report.flanged_beam_report(result)

@@ -260,6 +260,16 @@ class RebarLayer:
         """
         return replace(self, D=D)
 
+    def inverted(self) -> "RebarLayer":
+        """Return a copy of this layer at the same distance from the opposite edge of the section.
+
+        Raises:
+            ValueError: If the distance is zero, since the edge that it is from is then not known
+        """
+        if self._dc == 0:
+            raise ValueError("A layer of bars with dc = 0 cannot be inverted, since the edge that it is near is not known")
+        return replace(self, _dc=-self._dc)
+
     @property
     def xc(self) -> float:
         """Return the distance from the compression edge to the centroid of the layer.
@@ -568,6 +578,10 @@ class RebarGroup:
             RebarGroup: A copy of this group for which ``xc`` of each layer is known
         """
         return replace(self, layers=tuple(L.calc_xc(D) for L in self.layers))
+
+    def inverted(self) -> "RebarGroup":
+        """Return a copy of this group with each layer at the same distance from the opposite edge of the section."""
+        return replace(self, layers=tuple(L.inverted() for L in self.layers))
 
     def centroid(self, xu: float) -> Tuple[float, float]:
         """Calculate the centroids of the compression and tension reinforcement layers.

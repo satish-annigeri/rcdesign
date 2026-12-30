@@ -39,7 +39,10 @@ def flanged_beam_report(res: BeamResult) -> str:
     that row is for the same breadth"""
     sec = res.section
     web, flange = res.concrete
-    s = f"{header(f'FLANGED BEAM SECTION - Web: {sec.bw} x {sec.D}, Flange: {sec.bf} x {sec.Df}', '~')}\n"
+    title = f"FLANGED BEAM SECTION - Web: {sec.bw} x {sec.D}, Flange: {sec.bf} x {sec.Df}"
+    if not sec._flange_in_compression:
+        title += " at the tension edge"
+    s = f"{header(title, '~')}\n"
     s += f"{header('FLEXURE', '=')}\nEquilibrium NA = {res.xu:.2f} (ec_max = {res.ecmax:.6f})\n\n"
     hdr = f"{'fck':>6} {'Breadth':>10} {'Depth':>10} {'ec_min':>12}  {'ec_max':>12} {'Type':>6} {'C (kN)':>8} {'M (kNm)':>8}"
     s += f"{header(hdr)}\n"

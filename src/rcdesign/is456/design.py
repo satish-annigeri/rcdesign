@@ -1,12 +1,12 @@
 from math import sqrt
-from typing import List, Sequence, Tuple
-from dataclasses import dataclass
+from typing import Iterator, List, Sequence, Tuple
+from dataclasses import astuple, dataclass
 
 from rcdesign.brent import brent
 from rcdesign.is456 import constants as const
 from rcdesign.is456.analysis import concrete_forces, total
 from rcdesign.is456.concrete import Concrete
-from rcdesign.is456.shape import Strip
+from rcdesign.is456.shape import Edge, Strip
 from rcdesign.is456.stressblock import LSMStressBlock
 
 # Stress block with the extreme strain at ecu, as fractions of xu
@@ -50,6 +50,47 @@ class LSMBeam:
     def hor_spacing(b: float, cl_cov: float, bars: List[int]) -> float:
         n = len(bars)
         return (b - (2 * cl_cov) - sum(bars)) / (n - 1)
+
+
+@dataclass(frozen=True)
+class BeamDesign:
+    """Reinforcement required in a beam section.
+
+    It can be unpacked into the two areas, as in ``Ast, Asc = sec.design_singly(bar_dia, Mu)``.
+
+    Attributes:
+        Ast (float): Area of tension reinforcement
+        Asc (float): Area of compression reinforcement, which is zero if not required
+        tension_edge (Edge): Edge that the tension reinforcement is near, ``"bottom"`` for a sagging moment and ``"top"`` for
+            a hogging moment. The compression reinforcement is near the other edge
+        flanged (bool): True if the section has a flange at the compression edge. If False, the section is in effect a
+            rectangular one, with the breadth of the web if it has a flange
+    """
+
+    Ast: float
+    Asc: float
+    tension_edge: Edge
+    flanged: bool
+
+    # Up to version 0.8.0, design_singly() returned the tuple (Ast, Asc)
+    def __iter__(self) -> Iterator[float]:
+        return iter((self.Ast, self.Asc))
+
+    def __len__(self) -> int:
+        return 2
+
+    def __getitem__(self, i):
+        return (self.Ast, self.Asc)[i]
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, tuple):
+            return tuple(self) == other
+        if not isinstance(other, BeamDesign):
+            return NotImplemented
+        return astuple(self) == astuple(other)
+
+    def __hash__(self) -> int:
+        return hash(tuple(self))
 
 
 def concrete_capacity(
