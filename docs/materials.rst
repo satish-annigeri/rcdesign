@@ -22,6 +22,8 @@ The attributes of a class to represent concrete stress block for limit state met
 
 Similarly, a class to repesent the stress block for working stress method of design could be implemented later.
 
+Materials, reinforcement and sections cannot be changed after they are created. See :ref:`changing-inputs`.
+
 Concrete
 ----------------
 
@@ -63,8 +65,11 @@ Reinforcement bars are placed in layers parallel to one of the principal axes of
 1. ``rebar``: An object of type ``Rebar`` representing the type of reinforcement bar and its properties. Thus it is presumed that all bars in a layer are of the same type.
 2. ``dia``: List of diameter of bars in the layer. It is assumed that all bars in a layer are of the same type.
 3. ``_dc``: Distance of the centroid of the layer from one of the edged of the section. If the distance is positive, it is interpreted as the distance from the highly compressed edge. If the distance is negative, it is interpreted as the distance from the tension edge. This assumes that the section has an edge parallel to one of the principal axes.
-4. ``_xc``: Distance of the centroid of the layer from the highly compressed edge. This value is calculated once the size of the section is known. It is _not_ an input.
-5. ``stress_type``: A string, 'C' if the layer is in compression and 'T' if it is tension. It is _not_ an input, but will be decided during analysis of the section depending on where the layer is located with respect to the neutral axis.
+
+Two more quantities are _not_ inputs, and are worked out when required:
+
+1. ``xc``: Distance of the centroid of the layer from the highly compressed edge. For a layer located from the tension edge, it is known only when the depth of the section is known. A section works it out for its own copy of the layers. For a layer that is not in a section, ``calc_xc(D)`` returns a copy of the layer in a section of depth ``D``.
+2. ``stress_type(xu)``: Whether the layer is in compression or tension when the neutral axis is at ``xu``.
 
 
 Groups of Layers of Reinforcement Bars

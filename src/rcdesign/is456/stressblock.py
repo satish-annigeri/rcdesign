@@ -12,13 +12,14 @@ from rcdesign.is456 import constants as const
 _GAUSS = tuple(zip(*(a.tolist() for a in np.polynomial.legendre.leggauss(4))))
 
 
-@dataclass
+@dataclass(frozen=True)
 class LSMStressBlock:
     """Stress block for concrete in compression, for the limit state method.
 
     The default stress-strain curve is the parabola followed by a straight line in IS 456:2000. To use a
     different one, give both ``curve`` and ``breaks``, and ``ecy`` and ``ecu`` if they differ. Nothing else
-    needs to change, since the stresses are integrated numerically.
+    needs to change, since the stresses are integrated numerically. A stress block cannot be changed after it is
+    created.
 
     Args:
         label (str): Label to identify the stress block
@@ -40,6 +41,8 @@ class LSMStressBlock:
     def __post_init__(self):
         if (self.curve is None) != (self.breaks is None):
             raise ValueError("Give both curve and breaks, or neither")
+        if self.breaks is not None:
+            object.__setattr__(self, "breaks", tuple(self.breaks))
 
     def __repr__(self):
         s = self.label

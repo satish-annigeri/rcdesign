@@ -29,6 +29,26 @@ The following classes have been implemented:
 7. A class **RectBeamSection** to represnt a reinforced concrete rectangular beam section. A derived class **FlangedBeamSection** to represnt flanged sections subejcted to flexure and shear, derived from **RectBeamSection**.
 8. A class *RectColumnSection** to represent a reinforced concrete rectangular coulmn section subjected to combined axial compression and bending about one axis.
 
+.. _changing-inputs:
+
+Changing the inputs
+---------------------
+
+Concrete, stress blocks, reinforcement bars, layers, groups, stirrups and sections hold only what the user entered, and cannot be changed after they are created. An attempt to assign a new value to an attribute raises ``FrozenInstanceError``. Therefore the same bars can be used in any number of sections, and results calculated for one section cannot affect another.
+
+To use a different value, create another object, either directly or from an existing one using ``replace()`` from the Python standard library:
+
+.. code-block:: python
+
+    from dataclasses import replace
+
+    fe415 = RebarHYSD("Fe 415", 415, gamma_m=1.0)  # Instead of fe415.gamma_m = 1.0
+    deeper = replace(sec, D=600)                   # Instead of sec.D = 600
+
+    # Stirrups at the spacing required to resist a shear force Vus
+    sv = Stirrups(fe415, 2, 8).calc_sv(Vus, d)
+    stirrups = Stirrups(fe415, 2, 8, sv)
+
 Methods
 ------------
 

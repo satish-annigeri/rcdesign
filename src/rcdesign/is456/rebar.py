@@ -2,11 +2,12 @@
 and groups of reinforcement layers
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from math import pi, sin, cos, isclose, copysign
+import warnings
 
-from typing import Tuple, List, Union, Dict, Optional, Any
+from typing import ClassVar, Tuple, List, Sequence, Union, Dict, Optional, Any
 import numpy.typing as npt
 
 from abc import ABC, abstractmethod
@@ -90,9 +91,12 @@ ShearRebarLabel = {
 # Rebar class
 
 
-@dataclass
+@dataclass(frozen=True)
 class Rebar(ABC):  # pragma: no cover
     """Base class for reinforcement bars.
+
+    Bars cannot be changed after they are created. To use a different value, such as another ``gamma_m``, create
+    another bar, for example ``RebarHYSD("Fe 415", 415, gamma_m=1.0)``.
 
     Attributes:
         label (str): Label for the reinforcement bar
@@ -122,18 +126,19 @@ class Rebar(ABC):  # pragma: no cover
         pass
 
 
+@dataclass(frozen=True)
 class RebarMS(Rebar):
-    """Mild steel reinforcement bars as defined in IS456:2000 with linear stress-strain relation"""
+    """Mild steel reinforcement bars as defined in IS456:2000 with linear stress-strain relation
 
-    def __init__(self, label: str, fy: float):
-        """Initialize a Mild Steel reinforcement bar with given label and yield strength.
+    Attributes:
+        label (str): Label for the reinforcement bar
+        fy (float): Characteristic yield strength of the reinforcement bar
+        gamma_m (float): Partial safety factor for reinforcement (default: 1.15)
+        density (float): Density of the reinforcement bar (default: 78.5 kN/m^3)
+        Es (float): Modulus of elasticity of the reinforcement bar (default: 2e5 N/mm^2)
+    """
 
-        Args:
-            label (str): Label for the reinforcement bar
-            fy (float): Characteristic yield strength of the reinforcement bar
-        """
-        super().__init__(label, fy)
-        self.rebar_type = RebarType.REBAR_MS
+    rebar_type: RebarType = field(default=RebarType.REBAR_MS, init=False)
 
     def __repr__(self):
         return f"{self.label:>6}: Type={RebarLabel[self.rebar_type]} fy={self.fy} fd={self.fd:.2f}"
@@ -155,6 +160,7 @@ class RebarMS(Rebar):
             return copysign(self.fd, es)
 
 
+@dataclass(frozen=True)
 class RebarHYSD(Rebar):
     """High Yield Strength Deformed (HYSD) reinforcement bars as defined in IS456:2000 with non-linear stress-strain relation
 
@@ -166,14 +172,17 @@ class RebarHYSD(Rebar):
         Es (float): Modulus of elasticity of the reinforcement bar (default: 2e5 N/mm^2)
     """
 
-    inel: npt.NDArray[np.float64] = const.inel_strain.copy()
+    inel: ClassVar[npt.NDArray[np.float64]] = const.inel_strain.copy()
 
-    def __init__(self, label: str, fy: float):
-        super().__init__(label, fy)
-        self.rebar_type = RebarType.REBAR_HYSD
-        self.es = RebarHYSD.inel.copy()
-        self.es[:, 0] = self.es[:, 0] * self.fy / self.gamma_m
-        self.es[:, 1] = self.es[:, 0] / self.Es + self.es[:, 1]
+    rebar_type: RebarType = field(default=RebarType.REBAR_HYSD, init=False)
+
+    def __post_init__(self):
+        # Points on the stress-strain curve, as rows of stress and strain
+        es = RebarHYSD.inel.copy()
+        es[:, 0] = es[:, 0] * self.fy / self.gamma_m
+        es[:, 1] = es[:, 0] / self.Es + es[:, 1]
+        es.setflags(write=False)
+        object.__setattr__(self, "es", es)
 
     def __repr__(self) -> str:
         return f"{self.label:>6}: Type={RebarLabel[self.rebar_type]} fy={self.fy} fd={self.fd:.2f}"
@@ -200,23 +209,29 @@ class RebarHYSD(Rebar):
         return copysign(y, es)
 
 
-@dataclass
+@dataclass(frozen=True, eq=False)  # Layers are compared by depth, see __eq__
 class RebarLayer:
     """Class to represent a layer of reinforcement bars.
 
+    A layer cannot be changed after it is created. The position of a layer measured from the tension edge is known
+    only when the depth of the section is known. A section works it out for its own copy of the layers, so the same
+    layer can be used in any number of sections. To use a layer without a section, get a copy from ``calc_xc()``.
+
     Attributes:
         rebar (Rebar): The type of reinforcement bar used in this layer
-        dia (List[float]): List of diameters of the bars in this layer
-        _dc (float): Distance from the compression edge to the centroid of the layer
+        dia (Sequence[float]): Diameters of the bars in this layer, stored as a tuple
+        _dc (float): Distance of the centroid of the layer from the compression edge if positive, or from the
+            tension edge if negative
+        D (float): Overall depth of the section that the layer is in, or None if it is not in a section
     """
 
     rebar: Rebar
-    dia: List[float] = field(default_factory=list)
+    dia: Sequence[float] = ()
     _dc: float = 0.0
+    D: Optional[float] = field(default=None, kw_only=True)
 
     def __post_init__(self):
-        self._xc: float = self._dc
-        self._stress_type: StressType = StressType.STRESS_NEUTRAL
+        object.__setattr__(self, "dia", tuple(self.dia))
 
     @property
     def max_dia(self) -> float:
@@ -230,27 +245,35 @@ class RebarLayer:
 
     @property
     def dc(self) -> float:
-        """Return the distance from the compression edge to the centroid of the layer."""
+        """Return the distance of the centroid of the layer from the compression edge if positive, or from the
+        tension edge if negative."""
         return self._dc
 
-    @dc.setter
-    def dc(self, _dc) -> None:
-        self._dc = _dc
-        if _dc >= 0:
-            self._xc = _dc
+    def calc_xc(self, D: float) -> "RebarLayer":
+        """Return a copy of this layer in a section of the given depth. This layer does not change.
+
+        Args:
+            D (float): Overall depth of the section
+        Returns:
+            RebarLayer: A copy of this layer for which ``xc`` is known
+        """
+        return replace(self, D=D)
 
     @property
     def xc(self) -> float:
-        """Return the distance from the compression edge to the centroid of the layer."""
-        return self._xc
+        """Return the distance from the compression edge to the centroid of the layer.
 
-    @xc.setter
-    def xc(self, D: float) -> float:
-        if self.dc > 0:
-            self._xc = self.dc
-        else:
-            self._xc = D + self.dc
-        return self._xc
+        Raises:
+            ValueError: If the position is measured from the tension edge and the depth of the section is not known
+        """
+        if self._dc > 0:
+            return self._dc
+        if self.D is None:
+            raise ValueError(
+                f"xc of a layer with dc = {self._dc} depends on the depth D of the section, which is not known. Use the "
+                "layers of a section, or the copy returned by calc_xc(D), as in steel = steel.calc_xc(D)"
+            )
+        return self.D + self._dc
 
     def stress_type(self, xu: float) -> StressType:
         """Determine the type of stress in this layer based on the distance from the compression edge to the neutral axis.
@@ -260,13 +283,12 @@ class RebarLayer:
         Returns:
             StressType: The type of stress in this layer (STRESS_NEUTRAL, STRESS_COMPRESSION, or STRESS_TENSION)
         """
-        if isclose(self._xc, xu):
-            self._stress_type = StressType.STRESS_NEUTRAL
-        elif self._xc < xu:
-            self._stress_type = StressType.STRESS_COMPRESSION
-        elif self._xc > 0:
-            self._stress_type = StressType.STRESS_TENSION
-        return self._stress_type
+        xc = self.xc
+        if isclose(xc, xu):
+            return StressType.STRESS_NEUTRAL
+        if xc < xu:
+            return StressType.STRESS_COMPRESSION
+        return StressType.STRESS_TENSION
 
     def x(self, xu: float) -> float:
         """Calculate the distance from the compression edge to the centroid of the layer based on the distance from the compression edge to the neutral axis.
@@ -276,7 +298,7 @@ class RebarLayer:
         Returns:
             float: The distance from the compression edge to the centroid of the layer
         """
-        return xu - self._xc
+        return xu - self.xc
 
     def __repr__(self) -> str:
         s = "Dia: "
@@ -284,7 +306,9 @@ class RebarLayer:
         for bardia in self.dia:
             b += f"{bardia:.0f}, "
         b = "[" + b[:-2] + "]"
-        s += f"{b} at {self.dc}. Area: {self.area:.2f} (xc = {self._xc:.2f})"
+        s += f"{b} at {self.dc}. Area: {self.area:.2f}"
+        if self._xc_known:
+            s += f" (xc = {self.xc:.2f})"
         return s
 
     def es(self, xu: float, ecmax: float = ecu) -> float:
@@ -385,7 +409,7 @@ class RebarLayer:
             d = {
                 "type": "C",
                 "dc": self._dc,
-                "xc": self._xc,
+                "xc": self.xc,
                 "bars": self.bar_list(),
                 "area": self.area,
                 "x": x,
@@ -404,7 +428,7 @@ class RebarLayer:
             d = {
                 "type": "T",
                 "dc": self._dc,
-                "xc": self._xc,
+                "xc": self.xc,
                 "bars": self.bar_list(),
                 "area": self.area,
                 "x": x,
@@ -433,23 +457,32 @@ class RebarLayer:
         s = s.rstrip().replace(" ", sep)
         return s
 
+    @property
+    def _xc_known(self) -> bool:
+        return self._dc > 0 or self.D is not None
+
+    @property
+    def _order(self) -> float:
+        """Value used to compare layers, which must not fail for a layer that is not in a section"""
+        return self.xc if self._xc_known else self._dc
+
     def __lt__(self, b) -> bool:
-        return self._xc < b._xc
+        return self._order < b._order
 
     def __le__(self, b) -> bool:
-        return self._xc <= b._xc
+        return self._order <= b._order
 
     def __eq__(self, b) -> bool:
-        return self._xc == b._xc
+        return self._order == b._order
 
     def __ne__(self, b) -> bool:
-        return self._xc != b._xc
+        return self._order != b._order
 
     def __gt__(self, b) -> bool:
-        return self._xc > b._xc
+        return self._order > b._order
 
     def __ge__(self, b) -> bool:
-        return self._xc >= b._xc
+        return self._order >= b._order
 
     def spacing(self, b: float, clear_cover: float) -> float:
         """Calculate the spacing between the bars in this layer based on the total width and clear cover.
@@ -492,34 +525,36 @@ class RebarLayer:
         return d
 
 
-@dataclass
+@dataclass(frozen=True)
 class RebarGroup:
     """Class to represent a group of reinforcement layers.
 
+    A group cannot be changed after it is created, so it can be used in any number of sections.
+
     Attributes:
-        layers (List[RebarLayer]): List of layers of bars, in no particular order, of distance from compression edge
+        layers (Sequence[RebarLayer]): Layers of bars, in no particular order of distance from compression edge, stored
+            as a tuple
     """
 
-    layers: List[RebarLayer] = field(
-        default_factory=list
-    )  # List of layers of bars, in no particular order, of distance from compression edge
+    layers: Sequence[RebarLayer] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "layers", tuple(self.layers))
 
     @property
     def area(self) -> float:
         """Calculate the total cross-sectional area of all layers in the group."""
         return sum([L.area for L in self.layers])
 
-    def calc_xc(self, D: float) -> None:
-        """Calculate the distance from the compression edge to the centroid of each layer in the group.
+    def calc_xc(self, D: float) -> "RebarGroup":
+        """Return a copy of this group in a section of the given depth. This group does not change.
 
         Args:
-            D (float): Total depth of the section from the compression edge to the centroid of the reinforcement
+            D (float): Overall depth of the section
         Returns:
-            None: This method modifies the xc attribute of each layer in the group.
+            RebarGroup: A copy of this group for which ``xc`` of each layer is known
         """
-        for L in self.layers:
-            L.xc = D
-        return None
+        return replace(self, layers=tuple(L.calc_xc(D) for L in self.layers))
 
     def centroid(self, xu: float) -> Tuple[float, float]:
         """Calculate the centroids of the compression and tension reinforcement layers.
@@ -554,7 +589,7 @@ class RebarGroup:
             bool: True if there is compression reinforcement in the group, False otherwise
         """
         for L in self.layers:
-            if L._xc < xu:
+            if L.xc < xu:
                 return True
         return False
 
@@ -568,7 +603,7 @@ class RebarGroup:
         """
         a = 0.0
         for L in self.layers:
-            if L._xc < xu:
+            if L.xc < xu:
                 a += L.area
         return a
 
@@ -582,20 +617,19 @@ class RebarGroup:
         """
         a = 0.0
         for L in self.layers:
-            if L._xc > xu:
+            if L.xc > xu:
                 a += L.area
         return a
 
-    def get_stress_type(self, xu: float) -> None:
-        """Set the stress type for each layer based on the distance from the compression edge to the neutral axis.
+    def get_stress_type(self, xu: float) -> List[StressType]:
+        """Determine the stress type of each layer based on the distance from the compression edge to the neutral axis.
 
         Args:
             xu (float): Distance from the compression edge to the neutral axis
         Returns:
-            None: This method modifies the _stress_type attribute of each layer in the group.
+            List[StressType]: The stress type of each layer, in the same order as ``layers``
         """
-        for L in self.layers:
-            L.stress_type(xu)
+        return [L.stress_type(xu) for L in self.layers]
 
     def force_moment(
         self,
@@ -630,8 +664,8 @@ class RebarGroup:
         """
         f = m = 0.0
         for L in self.layers:
-            if L._xc > xu:
-                # D_xu = L._xc - xu
+            if L.xc > xu:
+                # D_xu = L.xc - xu
                 _f, _m, _ = L.force_tension(xu, ecmax)
                 f += _f
                 m += _m
@@ -656,7 +690,7 @@ class RebarGroup:
         """
         _f = _m = 0.0
         for L in self.layers:
-            if L._xc < xu:
+            if L.xc < xu:
                 __f, __m, _ = L.force_compression(xu, csb, conc, ecmax)
                 _f += __f
                 _m += __m
@@ -667,7 +701,8 @@ class RebarGroup:
         s = f"{len(self.layers)} {sl}\n"
         s += f"{'dc':>10}{'xc':>10}{'Bars':>12}{'Area':>10}\n"
         for L in sorted(self.layers):
-            s += f"{L._dc:10.2f}{L._xc:10.2f}{L.bar_list():>12}{L.area:10.2f}{StressLabel[L._stress_type].capitalize():>15}\n"
+            xc = f"{L.xc:.2f}" if L._xc_known else "-"
+            s += f"{L._dc:10.2f}{xc:>10}{L.bar_list():>12}{L.area:10.2f}\n"
         s += " " * 32 + "-" * 10 + "\n"
         s += f"{self.area:42.2f}\n"
         return s
@@ -695,21 +730,15 @@ class RebarGroup:
         return result
 
 
-@dataclass
+@dataclass(frozen=True)
 class ShearReinforcement(ABC):  # pragma: no cover
-    """Base class for shear reinforcement.
+    """Base class for shear reinforcement, which cannot be changed after it is created.
 
     Attributes:
         rebar (Rebar): The type of reinforcement bar used for shear reinforcement
-        _Asv_ (float): Area of shear reinforcement per unit length
-        _sv (float): Spacing of shear reinforcement
     """
 
     rebar: Rebar
-
-    def __post_init__(self):
-        self._Asv_: float = 0.0
-        self._sv: float = 0.0
 
     @abstractmethod
     def _Asv(self) -> float:
@@ -728,6 +757,7 @@ class ShearReinforcement(ABC):  # pragma: no cover
         pass
 
 
+@dataclass(frozen=True)
 class Stirrups(ShearReinforcement):
     """Class to represent vertical or inclined stirrups as shear reinforcement.
     This class is used to calculate the area of shear reinforcement, spacing, and shear capacity.
@@ -741,22 +771,14 @@ class Stirrups(ShearReinforcement):
         _alpha_deg (float): Angle of inclination of the stirrup in degrees (default: 90 for vertical stirrups)
     """
 
-    def __init__(
-        self,
-        rebar: Rebar,
-        _nlegs: int,
-        _bar_dia: float,
-        _sv: float = 0.0,
-        _alpha_deg: float = 90,
-    ):
-        super().__init__(rebar)
-        self._nlegs = _nlegs
-        self._bar_dia = _bar_dia
-        self._alpha_deg = _alpha_deg
+    _nlegs: int
+    _bar_dia: float
+    _sv: float = 0.0
+    _alpha_deg: float = 90
+
+    def __post_init__(self):
         if self._alpha_deg not in [45, 90]:
             raise ValueError
-        self._Asv_ = self._nlegs * pi * self._bar_dia**2 / 4
-        self._sv = _sv
 
     def _Asv(self) -> float:
         """Calculate the area of shear reinforcement per unit length."""
@@ -773,19 +795,9 @@ class Stirrups(ShearReinforcement):
         """Return the number of legs in the stirrup."""
         return self._nlegs
 
-    @nlegs.setter
-    def nlegs(self, n) -> float:
-        self._nlegs = n
-        return self._nlegs
-
     @property
     def bar_dia(self) -> float:
         """Return the diameter of the stirrup bar."""
-        return self._bar_dia
-
-    @bar_dia.setter
-    def bar_dia(self, dia) -> float:
-        self._bar_dia = dia
         return self._bar_dia
 
     @property
@@ -793,24 +805,30 @@ class Stirrups(ShearReinforcement):
         """Return the spacing of the stirrup."""
         return self._sv
 
-    @sv.setter
-    def sv(self, _sv: float) -> float:
-        self._sv = _sv
-        return self._sv
-
-    def calc_sv(self, Vus: float, d: float) -> Optional[float]:
+    def calc_sv(self, Vus: float, d: float) -> float:
         """Calculate the spacing of the stirrup based on the shear force and effective depth.
+
+        The spacing of this stirrup does not change. To use the calculated spacing, create another stirrup with it.
 
         Args:
             Vus (float): Shear force to be resisted by the stirrup
             d (float): Effective depth of the section
         Returns:
-            Optional[float]: The calculated spacing of the stirrup, or None if the spacing is not set
+            float: The calculated spacing of the stirrup
         """
         sind = sin(deg2rad(self._alpha_deg))
         cosd = cos(deg2rad(self._alpha_deg))
-        self._sv = self.rebar.fd * self.Asv * d / Vus * (sind + cosd)
-        return self._sv
+        sv = self.rebar.fd * self.Asv * d / Vus * (sind + cosd)
+        if self._sv != 0 and not isclose(self._sv, sv):
+            # Up to version 0.5.1, this method also changed the spacing. Code that relies on it would go on, without
+            # any error, with the spacing given when the stirrup was created, which may be too large
+            warnings.warn(
+                f"calc_sv() no longer changes the spacing of the stirrup, which remains {self._sv}. To use the calculated "
+                f"spacing of {sv:.2f}, create another Stirrups object with it",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return sv
 
     def __repr__(self) -> str:
         sh_rein = "Vertical" if self._alpha_deg == 90 else "Inclined"
@@ -829,6 +847,8 @@ class Stirrups(ShearReinforcement):
         Returns:
             float: The shear capacity provided by the stirrup
         """
+        if self._sv == 0:
+            raise ValueError("The spacing of the stirrups is not set. Give it when creating the Stirrups object")
         alpha_rad = deg2rad(self._alpha_deg)
         sind = sin(alpha_rad)
         cosd = cos(alpha_rad)
@@ -865,6 +885,7 @@ class Stirrups(ShearReinforcement):
         return data
 
 
+@dataclass(frozen=True)
 class BentupBars(ShearReinforcement):
     """Class to represent a single group of bent-up bars as shear reinforcement.
 
@@ -873,25 +894,24 @@ class BentupBars(ShearReinforcement):
 
     Attributes:
         rebar (Rebar): The type of reinforcement bar used for bent-up bars
-        bars (List[int]): List of diameters of the bent-up bars
+        bars (Sequence[int]): Diameters of the bent-up bars, stored as a tuple
         _alpha_deg (float): Angle of inclination of the bent-up bars in degrees (default: 45)
         _sv (float): Spacing of the bent-up bars (default: 0.0, indicating a single group of parallel bars)
     """
 
-    def __init__(self, rebar: Rebar, bars: List[int], _alpha_deg: float = 45, _sv: float = 0.0):
-        super().__init__(rebar)
-        self.bars = bars
-        self._alpha_deg = _alpha_deg
-        self._Asv_ = pi / 4 * sum([x**2 for x in bars])
-        self._sv = _sv
+    bars: Sequence[int]
+    _alpha_deg: float = 45
+    _sv: float = 0.0
+
+    def __post_init__(self):
+        object.__setattr__(self, "bars", tuple(self.bars))
 
     def _Asv(self) -> float:
         """Calculate the area of shear reinforcement per unit length for bent-up bars."""
         area = 0.0
         for bar_dia in self.bars:
             area += bar_dia**2
-        self._Asv_ = pi / 4 * area
-        return self._Asv_
+        return pi / 4 * area
 
     @property
     def Asv(self) -> float:
@@ -923,9 +943,9 @@ class BentupBars(ShearReinforcement):
 
     def __repr__(self) -> str:
         if self._sv == 0:
-            s = f"Single group of parallel bent-up bars: {self.rebar.label}-[{self.bars}]"
+            s = f"Single group of parallel bent-up bars: {self.rebar.label}-[{list(self.bars)}]"
         else:
-            s = f"Series of parallel bent-up bars: {self.rebar.label}-{self.bars} @ {self._sv} c/c"
+            s = f"Series of parallel bent-up bars: {self.rebar.label}-{list(self.bars)} @ {self._sv} c/c"
         if self._alpha_deg != 90:
             s += f" inclined at {self._alpha_deg} degrees"
         s += f" (Asv = {self.Asv:.2f})"
@@ -948,7 +968,7 @@ class BentupBars(ShearReinforcement):
             "label": "Bentup bars",
             "type": bupbar_type,
             "fy": self.rebar.fy,
-            "bars": self.bars,
+            "bars": list(self.bars),
             "sv": self._sv,
             "alpha": self._alpha_deg,
             "Asv": self.Asv,
@@ -957,6 +977,7 @@ class BentupBars(ShearReinforcement):
         return data
 
 
+@dataclass(frozen=True)
 class ShearRebarGroup:
     """Class to represent a group of shear reinforcement.
 
@@ -964,11 +985,14 @@ class ShearRebarGroup:
     It provides methods to calculate the total area of shear reinforcement, shear capacity, and check the type of reinforcement.
 
     Attributes:
-        shear_reinforcement (List[ShearReinforcement]): List of shear reinforcement elements (stirrups, bent-up bars, etc.)
+        shear_reinforcement (Sequence[ShearReinforcement]): Shear reinforcement elements (stirrups, bent-up bars, etc.),
+            stored as a tuple
     """
 
-    def __init__(self, shear_reinforcement: List[ShearReinforcement]):
-        self.shear_reinforcement = shear_reinforcement.copy()
+    shear_reinforcement: Sequence[ShearReinforcement]
+
+    def __post_init__(self):
+        object.__setattr__(self, "shear_reinforcement", tuple(self.shear_reinforcement))
 
     def _Asv(self) -> List[float]:
         """Calculate the area of shear reinforcement for each element in the group.
@@ -1047,7 +1071,7 @@ class ShearRebarGroup:
         return s
 
 
-@dataclass
+@dataclass(frozen=True)
 class LateralTie:
     """Class to represent lateral ties in reinforced concrete columns.
 

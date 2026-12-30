@@ -2,8 +2,8 @@
 
 from math import isclose
 from enum import Enum
-from typing import Tuple, List, Any, Union
-from dataclasses import dataclass
+from typing import ClassVar, Tuple, List, Any, Union
+from dataclasses import dataclass, field
 
 # from abc import ABC, abstractmethod
 # from scipy.optimize import brentq  # type: ignore
@@ -36,9 +36,12 @@ class DesignForceType(Enum):
     SHEARWALL = 4
 
 
-@dataclass
+@dataclass(frozen=True)
 class RectBeamSection:
     """RectBeamSection object represnts a rectangular beam section subjected to bending and shear.
+
+    A section cannot be changed after it is created. ``long_steel`` of the section is a copy of the group given, in which
+    the position of each layer in this section is known. The group given does not change.
 
     Returns
     -------
@@ -54,17 +57,19 @@ class RectBeamSection:
     shear_steel: ShearRebarGroup
     clear_cover: float
 
+    design_force_type: ClassVar[DesignForceType] = DesignForceType.BEAM
+
     def __post_init__(self):
-        self.design_force_type = DesignForceType.BEAM
-        self.calc_xc()
+        object.__setattr__(self, "long_steel", self.long_steel.calc_xc(self.D))
 
     def calc_xc(self) -> None:
-        self.long_steel.calc_xc(self.D)
+        """Does nothing, since the positions of the layers are known once the section is created. It is kept so that code
+        that calls it continues to work."""
         return None
 
-    def get_stress_type(self, xu: float) -> None:
-        self.calc_xc()
-        self.long_steel.get_stress_type(xu)
+    def get_stress_type(self, xu: float) -> List[StressType]:
+        """Stress type of each layer of longitudinal steel, in the same order as ``long_steel.layers``"""
+        return self.long_steel.get_stress_type(xu)
 
     def C(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
         Fc, Mc, _, _ = self.F_M(xu, ecmax)
@@ -75,13 +80,11 @@ class RectBeamSection:
         return Ft, Mt
 
     def C_T(self, xu: float, ecmax: float = ecu) -> float:
-        self.get_stress_type(xu)
         C, _, T, _ = self.F_M(xu, ecmax)
         return C - T
 
     def F_M(self, xu: float, ecmax: float = ecu) -> Tuple[float, float, float, float]:
         # sb = LSMStressBlock("LSM Flexure")
-        self.get_stress_type(xu)
         Fc = Mc = Ft = Mt = 0.0
         # Compression force - concrete
         k = xu / self.D
@@ -120,13 +123,11 @@ class RectBeamSection:
 
     def has_compr_steel(self, xu: float) -> bool:
         for L in self.long_steel.layers:
-            if L._xc < xu:
+            if L.xc < xu:
                 return True
         return False
 
     def report(self, xu: float, ecmax: float = ecu) -> str:  # pragma: no cover
-        self.calc_xc()
-        self.get_stress_type(xu)
         k = xu / self.D
         ecy = self.csb.ecy
         hdr0 = f"RECTANGULAR BEAM SECTION: {self.b} x {self.D}"
@@ -146,23 +147,23 @@ class RectBeamSection:
         hdr2 += f" {'F (kN)':>8} {'M (kNm)':>8}"
         s += f"{hdr2}\n{underline(hdr2)}\n"
         for L in sorted(self.long_steel.layers):
-            z = k - (L._xc / self.D)
+            z = k - (L.xc / self.D)
             esc = self.csb.ec(z, k, ecmax) * ecy
             stress_type = L.stress_type(xu)
             fsc = L.rebar.fs(esc)
-            s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L._xc:8.2f} {esc:12.8f} "
+            s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L.xc:8.2f} {esc:12.8f} "
             s += f"{StressLabel[stress_type][0]:>4} {fsc:8.2f} "
             if stress_type == StressType.STRESS_COMPRESSION:
                 fcc = self.csb.fc(z, k, ecmax) * self.conc.fd
                 c = L.area * (fsc - fcc)
                 s += f"{fcc:6.2f} "
-            elif L._stress_type == StressType.STRESS_TENSION:
+            elif stress_type == StressType.STRESS_TENSION:
                 c = L.area * fsc
                 s += f"{' ':>6} "
             else:
                 c = 0.0
 
-            m = c * (k * self.D - L._xc)
+            m = c * (k * self.D - L.xc)
             s += f"{c / 1e3:8.2f} {m / 1e6:8.2f}\n"
             Ft += c
             Mt += m
@@ -211,7 +212,7 @@ class RectBeamSection:
     def pt(self, xu: float) -> float:
         ast = 0.0
         for L in sorted(self.long_steel.layers):
-            if L._xc > xu:
+            if L.xc > xu:
                 ast += L.area
         d = self.eff_d(xu)
         pt = ast / (self.b * d) * 100
@@ -263,7 +264,13 @@ class RectBeamSection:
 """Class to repersent flanged section"""
 
 
+@dataclass(frozen=True, init=False, repr=False)
 class FlangedBeamSection(RectBeamSection):
+    b: float = field(init=False)  # Same as bw
+    bw: float
+    bf: float
+    Df: float
+
     def __init__(
         self,
         bw: float,
@@ -277,16 +284,9 @@ class FlangedBeamSection(RectBeamSection):
         clear_cover: float,
     ):
         super().__init__(bw, D, csb, conc, long_steel, shear_steel, clear_cover)
-        self.bf = bf
-        self.Df = Df
-
-    @property
-    def bw(self) -> float:
-        return self.b
-
-    @bw.setter
-    def bw(self, _bw) -> None:
-        self.b = _bw
+        object.__setattr__(self, "bw", bw)
+        object.__setattr__(self, "bf", bf)
+        object.__setattr__(self, "Df", Df)
 
     def Cw(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
         k = xu / self.D
@@ -347,8 +347,6 @@ class FlangedBeamSection(RectBeamSection):
         return x
 
     def report(self, xu: float, ecmax: float = ecu) -> str:  # pragma: no cover
-        self.calc_xc()
-        self.get_stress_type(xu)
         k = xu / self.D
         ecy = self.csb.ecy
         hdr0 = f"FLANGED BEAM SECTION - Web: {self.b} x {self.D}, Flange: {self.bf} x {self.Df}"
@@ -374,11 +372,11 @@ class FlangedBeamSection(RectBeamSection):
         Ft = 0.0
         Mt = 0.0
         for L in sorted(self.long_steel.layers):
-            z = k - (L._xc / self.D)
+            z = k - (L.xc / self.D)
             esc = self.csb.ec(z, k, ecmax) * ecy
             stress_type = L.stress_type(xu)
             fsc = L.rebar.fs(esc)
-            s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L._xc:8.2f} {esc:12.8f} "
+            s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L.xc:8.2f} {esc:12.8f} "
             s += f"{StressLabel[stress_type][0]:>4} {fsc:8.2f} "
             if stress_type == StressType.STRESS_COMPRESSION:
                 fcc = self.csb.fc(z, k, ecmax) * self.conc.fd
@@ -387,7 +385,7 @@ class FlangedBeamSection(RectBeamSection):
             else:
                 c = L.area * fsc
                 s += f"{' ':>6} "
-            m = c * (k * self.D - L._xc)
+            m = c * (k * self.D - L.xc)
             s += f"{c / 1e3:8.2f} {m / 1e6:8.2f}\n"
             Ft += c
             Mt += m
@@ -430,8 +428,14 @@ class FlangedBeamSection(RectBeamSection):
         return s
 
 
-@dataclass
+@dataclass(frozen=True)
 class RectColumnSection:
+    """Rectangular column section subjected to axial compression and bending about one axis.
+
+    A section cannot be changed after it is created. ``long_steel`` of the section is a copy of the group given, in which
+    the position of each layer in this section is known. The group given does not change.
+    """
+
     b: float
     D: float
     csb: LSMStressBlock
@@ -440,8 +444,10 @@ class RectColumnSection:
     lat_ties: LateralTie
     clear_cover: float
 
+    design_force_type: ClassVar[DesignForceType] = DesignForceType.COLUMN
+
     def __post_init__(self):
-        self.design_force_type = DesignForceType.COLUMN
+        object.__setattr__(self, "long_steel", self.long_steel.calc_xc(self.D))
 
     @property
     def Asc(self) -> float:
@@ -451,7 +457,6 @@ class RectColumnSection:
         return xu / self.D
 
     def C_M(self, xu: float) -> Tuple[float, float]:
-        self.long_steel.calc_xc(self.D)
         k = self.k(xu)
         if k == 0:
             return 0.0, 0.0
@@ -485,10 +490,9 @@ class RectColumnSection:
     def __repr__(self) -> str:
         s = f"RECTANGULAR COLUMN {self.b} x {self.D}\n"
         s += f"Concrete: {self.conc} Clear Cover: {self.clear_cover}\n"
-        self.long_steel.calc_xc(self.D)
         s += f"{'fy':>6} {'Bars':>8} {'xc':>8}\n"
         for L in self.long_steel.layers:
-            s += f"{L.rebar.fy:6.0f} {L.bar_list():>8} {L._xc:8.2f}\n"
+            s += f"{L.rebar.fy:6.0f} {L.bar_list():>8} {L.xc:8.2f}\n"
         return s
 
     def report(self, xu: float) -> str:
@@ -517,8 +521,6 @@ class RectColumnSection:
         s += f"{self.conc.fck:6.2f} {' ':>8} {ecmin:12.8f} {ecmax:12.8f} {'C':>4} {fsc1:8.2f} {fsc2:6.2f} "
         s += f"{Cc / 1e3:8.2f} {Mc / 1e6:8.2f}\n{'-' * len(hdr1)}\n"
         # Longitudinal steel
-        self.long_steel.calc_xc(self.D)
-        self.long_steel.get_stress_type(xu)
         hdr2 = f"{'fy':>6} {'Bars':>12} {'xc':>8} {'Strain':>12} {'Type':>4} {'fsc':>8} {'fcc':>6} "
         hdr2 += f"{'C (kN)':>8} {'M (kNm)':>8}"
         s += f"\n{header(hdr2)}\n"
@@ -526,7 +528,7 @@ class RectColumnSection:
         Cs = 0.0
         Ms = 0.0
         for L in sorted(self.long_steel.layers):
-            z = k - (L._xc / self.D)
+            z = k - (L.xc / self.D)
             esc = self.csb.ec(z, k) * ecy
             str_type = L.stress_type(xu)
             fsc = L.rebar.fs(esc)
@@ -537,7 +539,7 @@ class RectColumnSection:
                 c = L.area * fsc
                 fcc = 0.0
             m = c * z * self.D
-            s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L._xc:8.2f} {esc:12.8f} {StressLabel[str_type][0]:>4} "
+            s += f"{L.rebar.fy:6.0f} {L.bar_list():>12} {L.xc:8.2f} {esc:12.8f} {StressLabel[str_type][0]:>4} "
             s += f"{fsc:8.2f} {fcc:6.2f}"
             s += f" {c / 1e3:8.2f} {m / 1e6:8.2f}\n"
             Cs += c
