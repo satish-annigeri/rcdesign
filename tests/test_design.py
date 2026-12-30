@@ -112,14 +112,14 @@ class TestFlangedDesign:
     BW, D, BF, DF, COVER, DIA = 300, 475, 800, 150, 25, 20
     d = D - COVER - DIA / 2
 
-    def section(self, fy=415, fck=25, ecu=0.0035, bf=BF, Df=DF, gamma_c=1.5, gamma_s=1.15):
+    def section(self, fy=415, fck=25, csb=LSMStressBlock(), bf=BF, Df=DF, gamma_c=1.5, gamma_s=1.15):
         rebar = (RebarMS if fy == 250 else RebarHYSD)("Steel", fy, gamma_m=gamma_s)
         return FlangedBeamSection(
             self.BW,
             self.D,
             bf,
             Df,
-            LSMStressBlock(ecu=ecu),
+            csb,
             Concrete("Concrete", fck, gamma_c),
             RebarGroup([RebarLayer(rebar, [self.DIA] * 3, -35)]),
             ShearRebarGroup([Stirrups(rebar, 2, 8, 150)]),
@@ -139,12 +139,11 @@ class TestFlangedDesign:
             assert res.xu == pytest.approx(xumax_d(415) * self.d, rel=1e-6)
 
     @pytest.mark.parametrize("fy", [250, 415, 500])
-    @pytest.mark.parametrize("ecu", [0.0035, 0.003])
     @pytest.mark.parametrize("Df", [60, 150])
     @pytest.mark.parametrize("gammas", [(1.5, 1.15), (1.3, 1.0)])
     @pytest.mark.parametrize("ratio", [0.2, 0.5, 0.95, 1.0, 1.3])
-    def test_other_materials_and_flanges(self, fy, ecu, Df, gammas, ratio):
-        sec = self.section(fy, ecu=ecu, Df=Df, gamma_c=gammas[0], gamma_s=gammas[1])
+    def test_other_materials_and_flanges(self, fy, Df, gammas, ratio):
+        sec = self.section(fy, Df=Df, gamma_c=gammas[0], gamma_s=gammas[1])
         Mu = ratio * sec._Mulim(sec.long_steel.layers[-1].rebar, self.d)
         Ast, Asc = sec.design_singly(self.DIA, Mu)
         assert (Asc > 0) == (ratio > 1)
@@ -178,3 +177,83 @@ class TestFlangedDesign:
     def test_nothing_is_printed(self, capsys):
         self.section().design_singly(self.DIA, 650e6)
         assert capsys.readouterr().out == ""
+
+
+class TestDesignStrain:
+    """Design is always for a strain of 0.0035. A lower ecu is only for analysis"""
+
+    DIA = 20
+
+    @staticmethod
+    def sections(csb):
+        t = TestFlangedDesign().section(csb=csb)
+        return RectBeamSection(t.b, t.D, t.csb, t.conc, t.long_steel, t.shear_steel, t.clear_cover), t
+
+    # The last moment is more than the limiting moment of both sections
+    @pytest.mark.parametrize("Mu", [50e6, 200e6, 450e6, 650e6])
+    @pytest.mark.parametrize("ecu", [0.0015, 0.0025, 0.003])
+    @pytest.mark.parametrize("other", [{}, {"curve": lambda ec: min(ec / 0.001, 1.0), "breaks": (0.001,), "ecy": 0.001}])
+    def test_lower_ecu_has_no_effect_on_design(self, Mu, ecu, other):
+        for low, full in zip(self.sections(LSMStressBlock(ecu=ecu, **other)), self.sections(LSMStressBlock(**other))):
+            assert low.design_singly(self.DIA, Mu) == full.design_singly(self.DIA, Mu)
+            assert low.analyse().ecmax == ecu
+
+    def test_compression_steel_by_hand(self):
+        rect, _ = self.sections(LSMStressBlock(ecu=0.003))
+        d, dc, fd, fcd = 440, 35, 415 / 1.15, 0.67 * 25 / 1.5
+        Mu, Mulim, xu = 450e6, mulim_const(415) * 25 * 300 * d**2, xumax_d(415) * d
+        esc = 0.0035 * (xu - dc) / xu
+        assert esc > 0.002  # so the concrete displaced by the bars is at its design stress
+        fsc = rect.long_steel.layers[0].rebar.fs(esc)
+        Asc = (Mu - Mulim) / ((d - dc) * (fsc - fcd))
+        assert rect.design_singly(self.DIA, Mu)[1] == pytest.approx(Asc)
+        assert fsc < fd
+
+
+class TestShallowNeutralAxis:
+    """Neutral axis less than 10 mm deep"""
+
+    @staticmethod
+    def sections(dia, layers=()):
+        t = TestFlangedDesign().section()
+        group = RebarGroup([RebarLayer(t.long_steel.layers[0].rebar, [dia], -35), *layers])
+        t = replace(t, long_steel=group)
+        return RectBeamSection(t.bf, t.D, t.csb, t.conc, group, t.shear_steel, t.clear_cover), t
+
+    @pytest.mark.parametrize("dia", [1, 8, 12, 20, 22])
+    def test_by_hand(self, dia):
+        """The bars are at the design stress"""
+        T = pi / 4 * dia**2 * 415 / 1.15
+        xu = T / (17 / 21 * 0.67 * 25 / 1.5 * 800)
+        assert xu < 20
+        for sec in self.sections(dia):
+            res = sec.analyse()
+            assert res.xu == sec.xu() == pytest.approx(xu, abs=1e-5)
+            assert res.Mu == pytest.approx(T * (440 - 99 / 238 * xu), rel=1e-6)
+            assert res.F == pytest.approx(0, abs=0.1)
+            assert res.Vu > 0
+            assert res.report()
+
+    def test_no_jump_at_10_mm(self):
+        dia = sqrt(4 / pi * 10 * 17 / 21 * 0.67 * 25 / 1.5 * 800 * 1.15 / 415)
+        for sec in self.sections(dia * (1 - 1e-7)) + self.sections(dia * (1 + 1e-7)):
+            assert sec.xu() == pytest.approx(10, abs=1e-5)
+
+    def test_strain_less_than_ultimate(self):
+        for sec in self.sections(8):
+            res = sec.analyse(0.001)
+            assert 0 < res.xu < 10
+            assert res.F == pytest.approx(0, abs=0.1)
+
+    def test_top_bars_in_tension(self):
+        for sec in self.sections(8, [RebarLayer(RebarHYSD("Steel", 415), [8], 35)]):
+            res = sec.analyse()
+            assert res.xu < 10 and all(r.F < 0 for r in res.steel)
+            assert res.xu == pytest.approx(2 * self.sections(8)[0].xu(), abs=1e-5)
+
+    def test_no_solution_is_a_clear_error(self):
+        sec = self.sections(8)[0]
+        with pytest.raises(ValueError, match="do not balance"):
+            replace(sec, long_steel=RebarGroup([])).xu()
+        with pytest.raises(ValueError, match="do not balance"):
+            sec.analyse(0)
