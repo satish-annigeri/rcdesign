@@ -5,6 +5,7 @@ from math import sqrt
 import numpy as np
 
 from rcdesign.is456 import constants as const
+from rcdesign.is456.strain import StrainProfile, fixed_point
 
 # from rcdesign.stressblock import StressBlock
 
@@ -24,8 +25,10 @@ class LSMStressBlock:
     Args:
         label (str): Label to identify the stress block
         ecy (float): Strain at which the stress reaches its design value. It also locates the point of fixed
-            strain when the neutral axis is outside the section
-        ecu (float): Ultimate strain in flexure
+            strain when the neutral axis is outside the section, see :func:`rcdesign.is456.strain.fixed_point`
+        ecu (float): Ultimate strain in flexure. Sections with this stress block use it as the strain at the
+            compression edge, unless they are given another strain. It can be less than 0.0035, the value in
+            IS 456, but not more
         curve (Callable): Function that returns the stress, as a fraction of the design strength, for a
             strain of zero or more
         breaks (tuple): Strains at which the curve changes from one form to another. The integration is exact
@@ -39,6 +42,8 @@ class LSMStressBlock:
     breaks: tuple[float, ...] | None = None
 
     def __post_init__(self):
+        if not 0 < self.ecu <= const.ecu:
+            raise ValueError(f"ecu = {self.ecu} must be more than 0 and not more than {const.ecu}, as per IS 456:2000")
         if (self.curve is None) != (self.breaks is None):
             raise ValueError("Give both curve and breaks, or neither")
         if self.breaks is not None:
@@ -50,7 +55,7 @@ class LSMStressBlock:
 
     def isvalid_ecmax(self, ecmax: float) -> float:
         if (ecmax < 0) or (ecmax > self.ecu):
-            raise ValueError
+            raise ValueError(f"ecmax = {ecmax} must be from 0 to the ultimate strain of the stress block, {self.ecu}")
         else:
             return ecmax
 
@@ -67,20 +72,22 @@ class LSMStressBlock:
         else:
             return z
 
-    def _zcy(self, k: float, ecmax: float) -> float:
-        """Distance from the neutral axis, as a fraction of D, at which the strain is ecy"""
-        if k <= 1:  # Flexure or axial compression with NA within the section
-            return self.ecy / ecmax * k
-        else:  # Axial compression with NA outside the section
-            return k - (1 - self.ecy / self.ecu)
+    def strain_profile(self, xu: float, D: float, ecmax: float | None = None) -> StrainProfile:
+        """Distribution of strain over the depth of a section
 
-    def ec(self, z: float, k: float, ecmax: float = const.ecu) -> float:
+        Args:
+            xu (float): Depth of the neutral axis
+            D (float): Depth of the section, in the same unit as ``xu``
+            ecmax (float): Strain at the compression edge when the neutral axis is within the section (default: ``ecu``
+                of the stress block). It has no effect when the neutral axis is outside the section
+        """
+        ecmax = self.isvalid_ecmax(self.ecu if ecmax is None else ecmax)
+        xu = self.isvalid_k(xu)
+        return StrainProfile(xu, D, *fixed_point(xu, D, ecmax, self.ecy, self.ecu))
+
+    def ec(self, z: float, k: float, ecmax: float | None = None) -> float:
         """Strain at distance z from the neutral axis, as a multiple of ecy"""
-        ecmax = self.isvalid_ecmax(ecmax)
-        k = self.isvalid_k(k)
-        if k == 0:  # Unstressed condition
-            return 0.0
-        return z / self._zcy(k, ecmax)
+        return self.strain_profile(k, 1.0, ecmax).at(z) / self.ecy
 
     def _stress(self, ec: float) -> float:
         """Stress for strain ec >= 0, as a fraction of the design strength"""
@@ -97,46 +104,52 @@ class LSMStressBlock:
             return 0.0
         return self._stress(ec)
 
-    def fc(self, z: float, k: float, ecmax: float = const.ecu) -> float:
-        """Stress at distance z from the neutral axis, as a fraction of the design strength"""
-        ec = self.ec(z, k, ecmax)
-        if ec <= 0:
-            return 0.0
-        return self._stress(ec * self.ecy)
+    def stress_at(self, x: float, strain: StrainProfile) -> float:
+        """Stress at distance x from the neutral axis, as a fraction of the design strength. It is zero in tension"""
+        ec = strain.at(x)
+        return self._stress(ec) if ec > 0 else 0.0
 
-    def _integrate(self, z1: float, z2: float, k: float, ecmax: float) -> tuple[float, float]:
-        """Integrals of fc and of fc * z from z1 to z2, using Gauss-Legendre quadrature"""
-        ecmax = self.isvalid_ecmax(ecmax)
-        k = self.isvalid_k(k)
-        if k == 0:
+    def force_moment(self, x1: float, x2: float, strain: StrainProfile) -> tuple[float, float]:
+        """Integrals of the stress and of its moment about the neutral axis, between distances x1 and x2 from the
+        neutral axis. Multiply them by ``fd * b`` to get the force and the moment"""
+        for x in (x1, x2):
+            if not strain.xu - strain.D <= x <= strain.xu:
+                raise ValueError(f"Distance {x} from the neutral axis is outside the section")
+        if strain.unstressed:
             return 0.0, 0.0
-
-        z1 = self.isvalid_z(z1, k)
-        z2 = self.isvalid_z(z2, k)
-        if z1 > z2:
-            z1, z2 = z2, z1
+        if x1 > x2:
+            x1, x2 = x2, x1
         # Quadrature is exact only over a smooth curve, so split the range where the curve changes form
-        zcy = self._zcy(k, ecmax)
         breaks = (self.ecy,) if self.breaks is None else self.breaks
-        zb = sorted(ec / self.ecy * zcy for ec in (0.0, *breaks))
-        cuts = [z1, *(z for z in zb if z1 < z < z2), z2]
+        xb = sorted(strain.x_at(ec) for ec in (0.0, *breaks))
+        cuts = [x1, *(x for x in xb if x1 < x < x2), x2]
         C = M = 0.0
         for a, b in zip(cuts, cuts[1:]):
             h, mid = (b - a) / 2, (a + b) / 2
-            for x, w in _GAUSS:
-                z = mid + h * x
-                f = w * h * self.fc(z, k, ecmax)
+            for g, w in _GAUSS:
+                x = mid + h * g
+                f = w * h * self.stress_at(x, strain)
                 C += f
-                M += f * z
+                M += f * x
         return C, M
 
-    def C(self, z1: float, z2: float, k: float, ecmax: float = const.ecu) -> float:
-        """Compression force between z1 and z2 from the neutral axis, as a fraction of fd * b * D"""
-        return self._integrate(z1, z2, k, ecmax)[0]
+    # The methods below give locations as fractions of the depth D of the section
+    def fc(self, z: float, k: float, ecmax: float | None = None) -> float:
+        """Stress at distance z from the neutral axis, as a fraction of the design strength"""
+        return self.stress_at(z, self.strain_profile(k, 1.0, ecmax))
 
-    def M(self, z1: float, z2: float, k: float, ecmax: float = const.ecu) -> float:
+    def C(self, z1: float, z2: float, k: float, ecmax: float | None = None) -> float:
+        """Compression force between z1 and z2 from the neutral axis, as a fraction of fd * b * D"""
+        return self._force_moment_k(z1, z2, k, ecmax)[0]
+
+    def M(self, z1: float, z2: float, k: float, ecmax: float | None = None) -> float:
         """Moment about the neutral axis of the compression force C, as a fraction of fd * b * D**2"""
-        return self._integrate(z1, z2, k, ecmax)[1]
+        return self._force_moment_k(z1, z2, k, ecmax)[1]
+
+    def _force_moment_k(self, z1: float, z2: float, k: float, ecmax: float | None) -> tuple[float, float]:
+        if k == 0:  # Unstressed, wherever z1 and z2 are
+            return 0.0, 0.0
+        return self.force_moment(z1, z2, self.strain_profile(k, 1.0, ecmax))
 
 
 @dataclass

@@ -4,7 +4,7 @@ and groups of reinforcement layers
 
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
-from math import pi, sin, cos, isclose, copysign
+from math import pi, sin, cos, inf, isclose, copysign
 import warnings
 
 from typing import ClassVar, Tuple, List, Sequence, Union, Dict, Optional, Any
@@ -16,6 +16,7 @@ import numpy as np
 from rcdesign.is456 import constants as const
 from rcdesign.is456.constants import ecu
 from rcdesign.is456.concrete import Concrete
+from rcdesign.is456.strain import StrainProfile, linear_strain
 from rcdesign.is456.stressblock import LSMStressBlock
 from rcdesign.utils import deg2rad
 
@@ -311,23 +312,27 @@ class RebarLayer:
             s += f" (xc = {self.xc:.2f})"
         return s
 
+    def _strain_profile(self, xu: float, csb: LSMStressBlock, ecmax: Optional[float]) -> StrainProfile:
+        # If the depth of the section is not known, the neutral axis is taken to be within it
+        return csb.strain_profile(xu, inf if self.D is None else self.D, ecmax)
+
     def es(self, xu: float, ecmax: float = ecu) -> float:
         """Calculate the strain in the reinforcement bar based on the distance from the compression edge to the neutral axis.
 
         Args:
             xu (float): Distance from the compression edge to the neutral axis
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Strain at the compression edge (default: ecu)
         Returns:
             float: The strain in the reinforcement bar
         """
-        return ecmax / xu * self.x(xu)
+        return linear_strain(self.x(xu), xu, ecmax)
 
     def fs(self, xu: float, ecmax: float = ecu) -> float:
         """Calculate the stress in the reinforcement bar based on the distance from the compression edge to the neutral axis.
 
         Args:
             xu (float): Distance from the compression edge to the neutral axis
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Strain at the compression edge (default: ecu)
         Returns:
             float: The stress in the reinforcement bar
         """
@@ -338,7 +343,7 @@ class RebarLayer:
         xu: float,
         csb: LSMStressBlock,
         conc: Concrete,
-        ecmax: float = ecu,
+        ecmax: Optional[float] = None,
     ) -> Tuple[float, float, Dict]:
         """Calculate the force and moment in the compression reinforcement.
 
@@ -346,12 +351,12 @@ class RebarLayer:
             xu (float): Distance from the compression edge to the neutral axis
             csb (LSMStressBlock): Concrete stress block
             conc (Concrete): Concrete properties
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Maximum strain in the concrete (default: ``ecu`` of the stress block)
         Returns:
             Tuple[float, float, Dict]: A tuple containing the force in the compression reinforcement,
             the moment about the neutral axis, and a dictionary with detailed results.
         """
-        r = layer_force(self, xu, self.es(xu, ecmax), csb, conc)
+        r = layer_force(self, self._strain_profile(xu, csb, ecmax), csb, conc)
         result = {"x": r.x, "esc": r.strain, "f_s": r.fs, "f_c": r.fc, "C": r.F, "M": r.M}
         return r.F, r.M, result
 
@@ -360,13 +365,13 @@ class RebarLayer:
 
         Args:
             xu (float): Distance from the compression edge to the neutral axis
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Strain at the compression edge (default: ecu)
         Returns:
             Tuple[float, float, Dict]: A tuple containing the force in the tension reinforcement,
             the moment about the neutral axis, and a dictionary with detailed results.
         """
         x = abs(self.x(xu))
-        est = ecmax / xu * x
+        est = abs(self.es(xu, ecmax))
         fst = self.rebar.fs(est)
 
         _f = self.area * fst
@@ -380,7 +385,7 @@ class RebarLayer:
         csb: LSMStressBlock,
         conc: Concrete,
         rebar: Rebar,
-        ecmax: float = ecu,
+        ecmax: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Generate a report for the reinforcement layer.
 
@@ -389,11 +394,11 @@ class RebarLayer:
             csb (LSMStressBlock): Concrete stress block
             conc (Concrete): Concrete properties
             rebar (Rebar): The type of reinforcement bar used in this layer
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Maximum strain in the concrete (default: ``ecu`` of the stress block)
         Returns:
             Dict[str, Any]: A dictionary containing detailed results of the reinforcement layer
         """
-        r = layer_force(replace(self, rebar=rebar), xu, self.es(xu, ecmax), csb, conc)
+        r = layer_force(replace(self, rebar=rebar), self._strain_profile(xu, csb, ecmax), csb, conc)
         tension = r.x < 0
         # Here, strain, stress and force in tension are given as positive
         sign = -1 if tension else 1
@@ -466,18 +471,18 @@ class RebarLayer:
         """
         return (b - (2 * clear_cover) - sum(self.dia)) / (len(self.dia) - 1)
 
-    def asdict(self, xu: float, sb: LSMStressBlock, conc: Concrete, ecmax: float = ecu) -> dict:
+    def asdict(self, xu: float, sb: LSMStressBlock, conc: Concrete, ecmax: Optional[float] = None) -> dict:
         """Generate a dictionary representation of the reinforcement layer.
 
         Args:
             xu (float): Distance from the compression edge to the neutral axis
             sb (LSMStressBlock): Concrete stress block
             conc (Concrete): Concrete properties
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Maximum strain in the concrete (default: ``ecu`` of the stress block)
         Returns:
             dict: A dictionary containing detailed results of the reinforcement layer
         """
-        r = layer_force(self, xu, self.es(xu, ecmax), sb, conc)
+        r = layer_force(self, self._strain_profile(xu, sb, ecmax), sb, conc)
         return {
             "fy": self.rebar.fy,
             "Bars": self.bar_list(),
@@ -516,23 +521,21 @@ class LayerResult:
     M: float
 
 
-def layer_force(layer: RebarLayer, xu: float, strain: float, csb: LSMStressBlock, conc: Concrete) -> LayerResult:
+def layer_force(layer: RebarLayer, strain: StrainProfile, csb: LSMStressBlock, conc: Concrete) -> LayerResult:
     """Force and moment in a layer of bars.
 
     Args:
         layer (RebarLayer): Layer of bars in a section
-        xu (float): Distance from the compression edge to the neutral axis
-        strain (float): Strain at the layer, positive in compression
+        strain (StrainProfile): Distribution of strain over the depth of the section
         csb (LSMStressBlock): Concrete stress block
         conc (Concrete): Concrete
     """
-    x = layer.x(xu)
-    fs = layer.rebar.fs(strain)
-    fc = csb._fc_(strain) * conc.fd  # Zero in tension
+    x = layer.x(strain.xu)
+    es = strain.at(x)
+    fs = layer.rebar.fs(es)
+    fc = csb._fc_(es) * conc.fd  # Zero in tension
     F = layer.area * (fs - fc)
-    return LayerResult(
-        layer=layer, x=x, stress_type=layer.stress_type(xu), strain=strain, fs=fs, fc=fc, F=F, M=F * x
-    )
+    return LayerResult(layer=layer, x=x, stress_type=layer.stress_type(strain.xu), strain=es, fs=fs, fc=fc, F=F, M=F * x)
 
 
 @dataclass(frozen=True)
@@ -646,7 +649,7 @@ class RebarGroup:
         xu: float,
         csb: LSMStressBlock,
         conc: Concrete,
-        ecmax: float = ecu,
+        ecmax: Optional[float] = None,
     ) -> Tuple[float, float, float, float]:
         """Calculate the forces and moments in the reinforcement layers.
 
@@ -654,13 +657,13 @@ class RebarGroup:
             xu (float): Distance from the compression edge to the neutral axis
             csb (LSMStressBlock): Concrete stress block
             conc (Concrete): Concrete properties
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Maximum strain in the concrete (default: ``ecu`` of the stress block)
         Returns:
             Tuple[float, float, float, float]: A tuple containing the force and moment in compression reinforcement,
             the force and moment in tension reinforcement
         """
         fc, mc = self.force_compression(xu, csb, conc, ecmax)
-        ft, mt = self.force_tension(xu, ecmax)
+        ft, mt = self.force_tension(xu, csb.ecu if ecmax is None else ecmax)
         return fc, mc, ft, mt
 
     def force_tension(self, xu: float, ecmax: float = ecu) -> Tuple[float, float]:
@@ -668,7 +671,7 @@ class RebarGroup:
 
         Args:
             xu (float): Distance from the compression edge to the neutral axis
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Strain at the compression edge (default: ecu)
         Returns:
             Tuple[float, float]: A tuple containing the total force and moment in the tension reinforcement layers
         """
@@ -686,7 +689,7 @@ class RebarGroup:
         xu: float,
         csb: LSMStressBlock,
         conc: Concrete,
-        ecmax: float = ecu,
+        ecmax: Optional[float] = None,
     ) -> Tuple[float, float]:
         """Calculate the force and moment in the compression reinforcement layers.
 
@@ -694,7 +697,7 @@ class RebarGroup:
             xu (float): Distance from the compression edge to the neutral axis
             csb (LSMStressBlock): Concrete stress block
             conc (Concrete): Concrete properties
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Maximum strain in the concrete (default: ``ecu`` of the stress block)
         Returns:
             Tuple[float, float]: A tuple containing the total force and moment in the compression reinforcement layers
         """
@@ -730,7 +733,7 @@ class RebarGroup:
             xu (float): Distance from the compression edge to the neutral axis
             csb (LSMStressBlock): Concrete stress block
             conc (Concrete): Concrete properties
-            ecmax (float): Maximum strain in the concrete (default: ecu)
+            ecmax (float): Maximum strain in the concrete (default: ``ecu`` of the stress block)
         Returns:
             List[Dict[str, Union[str, int, float]]]: A list of dictionaries containing detailed results for each layer in the group
         """

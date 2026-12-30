@@ -182,7 +182,7 @@ class TestRectBeamSection:
         assert Ft == ft
         assert Mt == mt
         Fc, Mc = rsec.C(xu, ecmax)
-        assert Fc == (17 / 21) * m20.fd * b * xu + fsc
+        assert isclose(Fc, (17 / 21) * m20.fd * b * xu + fsc)
         Ft, Mt = rsec.T(xu, ecmax)
         assert Ft == ft
         assert Mt == mt
