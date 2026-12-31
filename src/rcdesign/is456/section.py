@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, ClassVar, List, Optional, Tuple, Union
+from typing import Any, ClassVar, List, Optional, Sequence, Tuple, Union
 from dataclasses import dataclass, replace
 
 # from scipy.optimize import brentq  # type: ignore
@@ -31,9 +31,18 @@ from rcdesign.is456.rebar import (
     StressType,
     layer_force,
 )
-from rcdesign.is456.design import BeamDesign, LSMBeam, concrete_capacity, reqd_xu
+from rcdesign.is456.design import (
+    BeamDesign,
+    LSMBeam,
+    arrange_bars,
+    bars_centroid,
+    concrete_capacity,
+    rebar_layers,
+    reqd_bars,
+    reqd_xu,
+)
 from rcdesign.is456.detailing import Beam
-from rcdesign.utils import rootsearch
+from rcdesign.utils import bar_area, rootsearch
 
 
 # DesignForce class
@@ -230,7 +239,7 @@ class BeamSection(ABC):
         return BeamResult(self, strain, self._concrete(strain), self._steel(strain))
 
     def design_singly(self, bar_dia: float, Mu: float) -> BeamDesign:
-        """Areas of tension and compression reinforcement required to resist a bending moment.
+        """Areas of tension and compression reinforcement required to resist a bending moment, and bars that provide them.
 
         The sign of the moment decides which edge is in tension: the bottom for a sagging moment, which is positive, and the
         top for a hogging moment, which is negative. If the section has a flange, its position then decides whether it is
@@ -238,33 +247,91 @@ class BeamSection(ABC):
         web, with the flange in tension. A flange at the tension edge has an effect only if it is so deep that the neutral
         axis is within it.
 
-        The result can be unpacked, as in ``Ast, Asc = sec.design_singly(bar_dia, Mu)``. It also has the edge in tension.
+        The result can be unpacked, as in ``Ast, Asc = sec.design_singly(bar_dia, Mu)``. It also has the edge in tension, the
+        effective depth and the bars in each layer.
 
         Compression reinforcement is required only if ``Mu`` is more than the limiting moment of the section, for which the
-        concrete in all parts of the section is considered. Both are assumed to be one layer of bars at the clear cover, of
-        the same steel as the last layer of ``long_steel``. The areas of the bars in ``long_steel`` have no effect.
+        concrete in all parts of the section is considered. The bars are of the same steel as the last layer of
+        ``long_steel``. The areas of the bars in ``long_steel`` have no effect.
+
+        All the bars are of one diameter. They are within the breadth of the web if the section is flanged, at the clear
+        cover, and at the minimum spacings in IS 456, 26.3.2 for aggregate of 20 mm. If they do not fit in one layer, others
+        are added, and the areas are those required for the effective depth to the centroid of all the tension bars. There
+        are at least two bars in tension, and in compression if there are any.
+
+        The section with these bars is analysed, with the strain in each layer at its own depth. Compression bars are added
+        if the neutral axis is deeper than its limiting depth, which can occur because the number of tension bars is a whole
+        number. Tension bars are added if the section does not resist the moment. The bars can therefore be more than ``Ast``
+        and ``Asc`` require, and there can be compression bars even if ``Asc`` is zero.
 
         Design is always for a strain of 0.0035 at the compression edge, even if ``ecu`` of the stress block is less. A
         smaller strain is only for analysis.
 
-        The areas are within the limits in IS 456, 26.5.1. If the moment requires less tension reinforcement than the
-        minimum, the minimum is returned. The limits are for the breadth of the web if the section is flanged.
+        The areas required and the areas of the bars are within the limits in IS 456, 26.5.1. If the moment requires less
+        tension reinforcement than the minimum, the minimum is returned. The limits are for the breadth of the web if the
+        section is flanged.
 
         Args:
-            bar_dia (float): Diameter of the bars, from which the effective depth is calculated
+            bar_dia (float): Diameter of the bars
             Mu (float): Bending moment to be resisted, positive if sagging and negative if hogging
         Returns:
-            BeamDesign: Areas of tension and compression reinforcement, the edge in tension, and whether the flange is in
-                compression
+            BeamDesign: Areas of tension and compression reinforcement, the edge in tension, whether the flange is in
+                compression, the effective depth, and the layers of bars
         Raises:
-            ValueError: If the moment requires more tension or compression reinforcement than the maximum,
-                so that a larger section is necessary
+            ValueError: If the moment requires more tension or compression reinforcement than the maximum, or the bars do
+                not fit, so that a larger section is necessary
         """
         hogging = Mu < 0
         sec = self._inverted_shape() if hogging else self  # The compression edge of sec is at the top
-        rebar = self.long_steel.layers[-1].rebar
-        d = self.D - self.clear_cover - bar_dia / 2
-        Ast, Asc = sec._reqd_steel(rebar, d, self.clear_cover + bar_dia / 2, abs(Mu))
+        des = sec._design_sagging(self.long_steel.layers[-1].rebar, bar_dia, abs(Mu))
+        if not hogging:
+            return des
+        return replace(
+            des,
+            tension_edge=Edge.TOP,
+            tension_layers=tuple(L.inverted() for L in des.tension_layers),
+            compression_layers=tuple(L.inverted() for L in des.compression_layers),
+        )
+
+    def _design_sagging(self, rebar: Rebar, bar_dia: float, Mu: float) -> BeamDesign:
+        """Design for a sagging moment, see :meth:`design_singly`"""
+        limits = Beam()
+        nt, nc = 2, 0  # Number of tension and compression bars
+        # Each repetition adds at least one bar, and _check_bars() limits their number, so this always ends
+        while True:
+            tension = arrange_bars(nt, self.b, self.clear_cover, bar_dia)
+            compression = arrange_bars(nc, self.b, self.clear_cover, bar_dia)
+            self._check_bars(tension, compression, bar_dia)
+            d = self.D - bars_centroid(tension)
+            dc = bars_centroid(compression) if compression else self.clear_cover + bar_dia / 2
+
+            Ast, Asc = self._reqd_steel(rebar, d, dc, Mu)
+            self._check_area("required", Ast, Asc)
+            Ast = max(Ast, limits.Ast_min(self.b, d, rebar.fy))
+            nt_reqd, nc_reqd = reqd_bars(Ast, bar_dia), reqd_bars(Asc, bar_dia)
+            if nt_reqd > nt or nc_reqd > nc:
+                nt, nc = max(nt, nt_reqd), max(nc, nc_reqd)
+                continue
+
+            des = BeamDesign(
+                Ast=Ast,
+                Asc=Asc,
+                tension_edge=Edge.BOTTOM,
+                flanged=self._flange_in_compression,
+                d=d,
+                tension_layers=rebar_layers(tension, rebar, bar_dia, Edge.BOTTOM),
+                compression_layers=rebar_layers(compression, rebar, bar_dia, Edge.TOP),
+            )
+            xu, Mu_bars = replace(self, csb=self._design_csb, long_steel=des.long_steel).analyse()
+            if xu > self._xumax(rebar, d) * (1 + 1e-6):
+                nc = max(2, nc + 1)
+            elif Mu_bars < Mu * (1 - 1e-6):
+                nt += 1
+            else:
+                return des
+
+    def _check_area(self, what: str, Ast: float, Asc: float) -> None:
+        """Raise an error if an area of steel is more than the maximum"""
         limits = Beam()
         for name, area, area_max in (
             ("tension", Ast, limits.Ast_max(self.b, self.D)),
@@ -272,15 +339,24 @@ class BeamSection(ABC):
         ):
             if area > area_max:
                 raise ValueError(
-                    f"Area of {name} reinforcement required, {area:.0f} mm^2, is more than the maximum of "
+                    f"Area of {name} reinforcement {what}, {area:.0f} mm^2, is more than the maximum of "
                     f"{area_max:.0f} mm^2 in IS 456, 26.5.1. A larger section is necessary"
                 )
-        return BeamDesign(
-            Ast=max(Ast, limits.Ast_min(self.b, d, rebar.fy)),
-            Asc=Asc,
-            tension_edge=Edge.TOP if hogging else Edge.BOTTOM,
-            flanged=sec._flange_in_compression,
-        )
+
+    def _check_bars(
+        self, tension: Sequence[Tuple[int, float]], compression: Sequence[Tuple[int, float]], bar_dia: float
+    ) -> None:
+        """Raise an error if the area of the bars is more than the maximum, or their layers do not fit in the depth"""
+        nt, nc = (sum(n for n, _ in layers) for layers in (tension, compression))
+        self._check_area(f"in whole bars of diameter {bar_dia:g} mm", nt * bar_area(bar_dia), nc * bar_area(bar_dia))
+        # Depth up to the far face of the innermost layer, or only the cover if there are no compression bars
+        depth = tension[-1][1] + bar_dia / 2
+        depth += compression[-1][1] + bar_dia / 2 + Beam().min_ver_spacing(bar_dia) if compression else self.clear_cover
+        if depth > self.D:
+            raise ValueError(
+                f"{len(tension)} layers of tension bars and {len(compression)} of compression bars of diameter {bar_dia:g} mm "
+                f"do not fit in the depth of {self.D:g} mm. A larger section is necessary"
+            )
 
     def _reqd_steel(self, rebar: Rebar, d: float, dc: float, Mu: float) -> Tuple[float, float]:
         """Areas of tension and compression steel required for strength alone, without the limits on the areas"""
@@ -289,12 +365,17 @@ class BeamSection(ABC):
         Mulim = self._Mulim(rebar, d)
         if Mu < Mulim:
             return self._reqd_Ast(rebar, d, Mu), 0.0
-        ast2 = (Mu - Mulim) / (fd * (d - dc))
-        ast = self._reqd_Ast(rebar, d, Mulim) + ast2
         csb = self._design_csb
         esc = csb.strain_profile(xumax, self.D).at(xumax - dc)
         fsc = rebar.fs(esc)
         fcc = csb._fc_(esc) * self.conc.fd
+        if fsc <= fcc:
+            raise ValueError(
+                f"Compression reinforcement at a depth of {dc:.0f} mm has no effect, since the limiting depth of the neutral "
+                f"axis is {xumax:.0f} mm. A larger section is necessary"
+            )
+        ast2 = (Mu - Mulim) / (fd * (d - dc))
+        ast = self._reqd_Ast(rebar, d, Mulim) + ast2
         return ast, ast2 * fd / (fsc - fcc)
 
     @property

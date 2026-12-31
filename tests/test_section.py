@@ -674,17 +674,18 @@ class TestDesign:
         Mu = 100e6
         assert rsec.design_singly(16, Mu) == (reqd_ast(fck, fy, b, d, Mu), 0.0)
         Mu = 125e6
+        d = D - 25 - 20 / 2  # Bars of 20 mm, four of which fit in one layer
         xumax = xumax_d(fy) * d
         Mulim = mulim_const(fy) * fck * b * d**2
         Mu2 = Mu - Mulim if Mu > Mulim else 0.0
-        ast1, _ = rsec.design_singly(16, Mulim)
-        ast2, asc = reqd_ast2(m20, fe415, d, 25 + 16 / 2, xumax, Mu2)
-        Ast, Asc = rsec.design_singly(16, Mu)
-        assert (Ast, Asc) == (ast1 + ast2, asc)
+        ast1, _ = rsec.design_singly(20, Mulim)
+        ast2, asc = reqd_ast2(m20, fe415, d, 25 + 20 / 2, xumax, Mu2)
+        Ast, Asc = rsec.design_singly(20, Mu)
+        assert (Ast, Asc) == pytest.approx((ast1 + ast2, asc))
 
 
 class TestDesignSafetyFactors:
-    """design_singly() must use the partial safety factors of the section's own materials"""
+    """Design must use the partial safety factors of the section's own materials"""
 
     @pytest.mark.parametrize("gamma_c", [1.0, 1.3, 1.5, 1.8])
     @pytest.mark.parametrize("gamma_s", [1.0, 1.15])
@@ -704,7 +705,7 @@ class TestDesignSafetyFactors:
         fsd = fy / gamma_s
         Mulim = 17 / 21 * fcd * b * xumax * (d - 99 / 238 * xumax)
         Mu = ratio * Mulim
-        ast, asc = sec.design_singly(dia, Mu)
+        ast, asc = sec._reqd_steel(ms, d, dc, Mu)  # for one layer, though some of these need more
 
         if ratio < 1:
             assert asc == 0
